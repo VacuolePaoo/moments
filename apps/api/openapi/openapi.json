@@ -613,10 +613,6 @@
             "writeOnly": true,
             "description": "PBKDF2-HMAC-SHA256 of the UTF-8 password with the UTF-8 kdfSalt from /auth/me, 600000 iterations, 32 bytes as lowercase hex. Treat as a password."
           },
-          "remember": {
-            "type": "boolean",
-            "default": false
-          },
           "setupProof": {
             "type": "string",
             "minLength": 64,
@@ -644,10 +640,6 @@
             "pattern": "^[a-f0-9]{64}$",
             "writeOnly": true,
             "description": "PBKDF2-HMAC-SHA256 of the UTF-8 password with the UTF-8 kdfSalt from /auth/me, 600000 iterations, 32 bytes as lowercase hex. Treat as a password."
-          },
-          "remember": {
-            "type": "boolean",
-            "default": false
           }
         },
         "required": [

@@ -32,7 +32,6 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Tooltip,
@@ -161,7 +160,7 @@ function SecretField({
           required
           autoComplete={autoComplete}
           placeholder={placeholder}
-          minLength={name === "setupKey" ? 32 : 12}
+          minLength={name === "setupKey" ? 32 : 8}
           maxLength={name === "setupKey" ? 256 : 128}
         />
         <InputGroupAddon align="inline-end">
@@ -231,7 +230,6 @@ export function AuthControls({ compact = false }: { compact?: boolean }) {
   const { needsSetup, isAdmin, available, kdfSalt } = useAdminAccess();
   const [open, setOpen] = useState(needsSetup);
   const [changing, setChanging] = useState(false);
-  const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const mode = isAdmin
@@ -329,9 +327,9 @@ export function AuthControls({ compact = false }: { compact?: boolean }) {
           "moments:setup:v1:" + String(data.get("setupKey")),
         );
         const setupProof = hex(await crypto.subtle.digest("SHA-256", key));
-        return authenticate("setup", { credential, remember, setupProof });
+        return authenticate("setup", { credential, setupProof });
       }
-      return authenticate("login", { credential, remember });
+      return authenticate("login", { credential });
     });
   }
 
@@ -441,7 +439,7 @@ export function AuthControls({ compact = false }: { compact?: boolean }) {
                 name="password"
                 label={creating ? "新密码" : "管理员密码"}
                 placeholder={
-                  creating ? "请输入 12 到 128 个字符" : "输入管理员密码"
+                  creating ? "请输入 8 到 128 个字符" : "输入管理员密码"
                 }
                 autoComplete={creating ? "new-password" : "current-password"}
               />
@@ -454,19 +452,9 @@ export function AuthControls({ compact = false }: { compact?: boolean }) {
                 />
               )}
               {!isAdmin && (
-                <div className="flex items-center justify-between">
-                  <Label
-                    htmlFor="remember"
-                    className="font-normal text-muted-foreground"
-                  >
-                    在此设备保持登录 30 天
-                  </Label>
-                  <Switch
-                    id="remember"
-                    checked={remember}
-                    onCheckedChange={setRemember}
-                  />
-                </div>
+                <p className="text-sm text-muted-foreground">
+                  浏览器会自动保持登录，你可以随时退出。
+                </p>
               )}
               <Button type="submit" className="h-10 w-full" disabled={busy}>
                 {busy ? <Spinner /> : null}

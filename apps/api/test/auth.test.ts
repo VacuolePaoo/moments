@@ -59,7 +59,6 @@ async function setup() {
   const response = await post("setup", {
     credential,
     setupProof,
-    remember: true,
   });
   expect(response.status).toBe(200);
   return response.headers.get("set-cookie") ?? "";
@@ -91,7 +90,7 @@ it("initializes once, stores only hashes and revokes the current session", async
   const header = await setup();
   expect(header).toMatch(/HttpOnly/u);
   expect(header).toMatch(/Secure/u);
-  expect(header).toMatch(/Max-Age=2592000/u);
+  expect(header).not.toMatch(/Max-Age|Expires/iu);
   expect(header).toMatch(/SameSite=Lax/u);
   const cookie = header.split(";")[0] ?? "";
   const record = await env.DB.prepare(
@@ -219,4 +218,16 @@ it("does not accept a setup proof through the login endpoint or allow a second a
   expect((await post("login", { credential: "d".repeat(64) })).status).toBe(
     401,
   );
+});
+
+it("renews a browser session near expiry without reviving revoked sessions", async () => {
+  const cookie = (await setup()).split(";")[0] ?? "";
+  const soon = Date.now() + 60_000;
+  await env.DB.prepare("UPDATE sessions SET expires_at=?").bind(soon).run();
+  expect((await get("settings", cookie)).status).toBe(200);
+  const expiry = await env.DB.prepare("SELECT expires_at FROM sessions")
+    .first<number>("expires_at");
+  expect(expiry).toBeGreaterThan(soon);
+  expect((await post("logout", undefined, cookie)).status).toBe(204);
+  expect((await get("settings", cookie)).status).toBe(401);
 });

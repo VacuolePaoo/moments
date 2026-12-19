@@ -296,7 +296,7 @@ export function getAuthStatus(signal?: AbortSignal): Promise<AuthStatus> {
 
 export function authenticate(
   action: "login" | "setup",
-  body: { credential: string; remember: boolean; setupProof?: string },
+  body: { credential: string; setupProof?: string },
 ) {
   return request<AuthStatus>("/api/v1/auth/" + action, {
     method: "POST",

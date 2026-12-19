@@ -660,11 +660,6 @@
             "writeOnly": true,
             "description": "密码和 /auth/me 返回的 kdfSalt 均按 UTF-8 编码，使用 PBKDF2-HMAC-SHA256 迭代 600000 次，取 32 字节的小写十六进制值。须像密码一样保密。"
           },
-          "remember": {
-            "type": "boolean",
-            "default": false,
-            "description": "勾选后在此设备保持登录 30 天。"
-          },
           "setupProof": {
             "type": "string",
             "minLength": 64,
@@ -692,11 +687,6 @@
             "pattern": "^[a-f0-9]{64}$",
             "writeOnly": true,
             "description": "密码和 /auth/me 返回的 kdfSalt 均按 UTF-8 编码，使用 PBKDF2-HMAC-SHA256 迭代 600000 次，取 32 字节的小写十六进制值。须像密码一样保密。"
-          },
-          "remember": {
-            "type": "boolean",
-            "default": false,
-            "description": "勾选后在此设备保持登录 30 天。"
           }
         },
         "required": [

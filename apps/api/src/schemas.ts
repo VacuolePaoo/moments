@@ -433,7 +433,6 @@ const credential = digest.openapi({
 export const LoginSchema = z
   .strictObject({
     credential,
-    remember: z.boolean().default(false),
   })
   .openapi("Login");
 export const SetupSchema = z

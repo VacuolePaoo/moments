@@ -59,15 +59,28 @@ function invalidSession(): never {
   throw new ApiError(401, "AUTHENTICATION_REQUIRED", "请重新登录。");
 }
 
+// The browser owns cookie lifetime. Renew active sessions without writing on every request.
+const day = 86_400_000;
+const sessionWindow = 7 * day;
+
 export const verifySession: TokenVerifier = async (token, env) => {
   const key = configuredKey(env);
   if (!key || !/^[a-f0-9]{64}$/u.test(token)) invalidSession();
+  const now = Date.now();
+  const digest = sessionHash(token, key);
   const row = await env.DB.prepare(
-    "SELECT 1 FROM sessions WHERE token_hash=? AND expires_at>?",
+    "SELECT expires_at FROM sessions WHERE token_hash=? AND expires_at>?",
   )
-    .bind(sessionHash(token, key), Date.now())
-    .first();
+    .bind(digest, now)
+    .first<{ expires_at: number }>();
   if (!row) invalidSession();
+  if (row.expires_at - now <= day) {
+    await env.DB.prepare(
+      "UPDATE sessions SET expires_at=? WHERE token_hash=? AND expires_at=?",
+    )
+      .bind(now + sessionWindow, digest, row.expires_at)
+      .run();
+  }
   return { userId: "admin" };
 };
 
@@ -135,7 +148,7 @@ async function checkPassword(c: RequestContext, credential: string) {
 
 export async function signIn(
   c: RequestContext,
-  input: { credential: string; remember: boolean; setupProof?: string },
+  input: { credential: string; setupProof?: string },
 ) {
   const pepper = secret(c);
   await throttle(c);
@@ -159,7 +172,6 @@ export async function signIn(
   }
   const token = randomBytes(32).toString("hex");
   const now = Date.now();
-  const ttl = input.remember ? 30 * 86400 : 12 * 3600;
   // Bind issuance to the exact credential checked above, including concurrent setup/password changes.
   const results = await db.batch([
     ...statements,
@@ -168,7 +180,7 @@ export async function signIn(
       .prepare(
         "INSERT INTO sessions(token_hash,created_at,expires_at) SELECT ?,?,? FROM administrator WHERE id=1 AND password_hash=?",
       )
-      .bind(sessionHash(token, pepper), now, now + ttl * 1000, verifier),
+      .bind(sessionHash(token, pepper), now, now + sessionWindow, verifier),
   ]);
   if (!results.at(-1)?.meta.changes)
     throw new ApiError(
@@ -176,7 +188,7 @@ export async function signIn(
       "AUTH_CHANGED",
       "管理员密码已设置或更新，请重新登录。",
     );
-  writeCookie(c, token, input.remember ? ttl : undefined);
+  writeCookie(c, token);
   return {
     authenticated: true,
     isAdmin: true,

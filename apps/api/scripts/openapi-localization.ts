@@ -249,9 +249,7 @@ const schemaPropertyDescriptions: Readonly<
   Setup: {
     setupProof:
       "将 moments:setup:v1: 和 AUTH_SECRET 依次拼接，取 UTF-8 的 SHA-256 小写十六进制摘要。",
-    remember: "勾选后在此设备保持登录 30 天。",
   },
-  Login: { remember: "勾选后在此设备保持登录 30 天。" },
   AuthStatus: {
     authenticated: "会话是否有效。",
     needsSetup: "是否需要首次设置管理员密码。",
