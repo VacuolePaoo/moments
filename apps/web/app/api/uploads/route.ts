@@ -1,4 +1,9 @@
-import { isSecureEndpoint, workerApiBaseUrl } from "@/lib/worker-api";
+import {
+  sameOrigin,
+  sessionHeaders,
+  isSecureEndpoint,
+  workerApiBaseUrl,
+} from "@/lib/worker-api";
 
 interface ImgBedUploadResult {
   src?: unknown;
@@ -55,14 +60,16 @@ function imgBedBaseUrl(): string | null {
   }
 }
 
-async function isAdministrator(token: string): Promise<boolean> {
+async function isAdministrator(headers: Headers): Promise<boolean> {
   const response = await fetch(`${workerApiBaseUrl()}/api/v1/auth/me`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers,
+    redirect: "error",
     cache: "no-store",
   });
   if (!response.ok) {
     const body: WorkerErrorBody = await response.json().catch(() => ({}));
-    const code = typeof body.error?.code === "string" ? body.error.code : undefined;
+    const code =
+      typeof body.error?.code === "string" ? body.error.code : undefined;
     const message =
       typeof body.error?.message === "string"
         ? body.error.message
@@ -89,7 +96,7 @@ async function isAdministrator(token: string): Promise<boolean> {
     (!status ||
       typeof status !== "object" ||
       !("authenticated" in status) ||
-      status.authenticated !== true ||
+      typeof status.authenticated !== "boolean" ||
       !("isAdmin" in status) ||
       typeof status.isAdmin !== "boolean")
   ) {
@@ -123,9 +130,9 @@ function resolveUploadedUrl(
 }
 
 export async function POST(request: Request) {
-  const authorization = request.headers.get("Authorization");
-  const token = authorization?.match(/^Bearer\s+(.+)$/iu)?.[1];
-  if (!token) return jsonError(401, "需要登录后上传文件。");
+  if (!sameOrigin(request)) return jsonError(403, "请求来源不正确。");
+  const headers = sessionHeaders(request);
+  if (!headers.has("cookie")) return jsonError(401, "请登录后上传文件。");
 
   const contentLength = Number(request.headers.get("Content-Length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_MULTIPART_BYTES) {
@@ -133,8 +140,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    if (!(await isAdministrator(token))) {
-      return jsonError(403, "只有管理员可以上传文件。");
+    if (!(await isAdministrator(headers))) {
+      return jsonError(401, "登录已过期，请重新登录。");
     }
   } catch (error) {
     if (error instanceof WorkerAuthenticationError) {
@@ -202,6 +209,7 @@ export async function POST(request: Request) {
       method: "POST",
       headers: { Authorization: `Bearer ${apiToken}` },
       body: outgoing,
+      redirect: "error",
       cache: "no-store",
     });
   } catch {

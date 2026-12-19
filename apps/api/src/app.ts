@@ -4,11 +4,13 @@ import { bodyLimit } from "hono/body-limit";
 
 import {
   assertAdministrator,
-  administratorUserId,
+  sessionStatus,
+  signIn,
+  signOut,
+  changePassword,
   requireAdministrator,
   requireAdministratorForMethods,
-  requireAuthentication,
-  verifyClerkSession,
+  verifySession,
 } from "./auth";
 import { previewBackupRestore, restoreBackup } from "./db/backup";
 import {
@@ -52,6 +54,9 @@ import {
 import {
   AppSettingsSchema,
   AuthStatusSchema,
+  LoginSchema,
+  SetupSchema,
+  ChangePasswordSchema,
   ClearPostsResultSchema,
   ClearPostsSchema,
   CompleteBackupSchema,
@@ -165,7 +170,7 @@ const corsAndOriginGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
       "Access-Control-Allow-Methods",
       "GET, POST, PATCH, DELETE, OPTIONS",
     );
-    c.header("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    c.header("Access-Control-Allow-Headers", "Content-Type");
     c.header("Access-Control-Max-Age", "86400");
     return c.body(null, 204);
   }
@@ -195,6 +200,7 @@ const listPostsRoute = createRoute({
   method: "get",
   path: "/api/v1/posts",
   operationId: "listPosts",
+  security: [{}, { AdminSession: [] }],
   tags: ["Posts"],
   summary: "List posts, or return every post of one Asia/Shanghai date",
   request: {
@@ -235,7 +241,7 @@ const getStatisticsRoute = createRoute({
   operationId: "getMomentStatistics",
   tags: ["Statistics"],
   summary: "Get daily post counts and a rendered administrator narrative",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   responses: {
     200: {
       description:
@@ -255,7 +261,7 @@ const rebuildStatisticsRoute = createRoute({
   operationId: "rebuildMomentStatistics",
   tags: ["Statistics"],
   summary: "Recompute statistics aggregates from the posts table",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   responses: {
     200: {
       description: "Fresh statistics after the rebuild.",
@@ -272,6 +278,7 @@ const getRandomDateRoute = createRoute({
   method: "get",
   path: "/api/v1/random",
   operationId: "getRandomMomentDate",
+  security: [{}, { AdminSession: [] }],
   tags: ["Posts"],
   summary: "Pick a random post and return every post from its date",
   responses: {
@@ -290,6 +297,7 @@ const getRssRoute = createRoute({
   method: "get",
   path: "/rss.xml",
   operationId: "getRecentMomentsRss",
+  security: [{}, { AdminSession: [] }],
   tags: ["Posts"],
   summary: "Get an RSS 2.0 feed for the most recent 20 Shanghai calendar days",
   responses: {
@@ -307,6 +315,7 @@ const getPostRoute = createRoute({
   method: "get",
   path: "/api/v1/posts/{id}",
   operationId: "getPostById",
+  security: [{}, { AdminSession: [] }],
   tags: ["Posts"],
   summary: "Get a post and its adjacent post IDs",
   request: { params: z.object({ id: PostIdSchema }) },
@@ -329,7 +338,7 @@ const createPostRoute = createRoute({
   operationId: "createPost",
   tags: ["Posts"],
   summary: "Create a post",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   request: {
     body: { required: true, content: jsonContent(CreatePostSchema) },
   },
@@ -349,7 +358,7 @@ const updatePostRoute = createRoute({
   operationId: "updatePost",
   tags: ["Posts"],
   summary: "Update a post",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   request: {
     params: z.object({ id: PostIdSchema }),
     body: { required: true, content: jsonContent(WritePostSchema) },
@@ -374,7 +383,7 @@ const deletePostImageRoute = createRoute({
   operationId: "deletePostImage",
   tags: ["Posts"],
   summary: "Delete one hosted image and detach it from a post",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   request: {
     params: z.object({ id: PostIdSchema }),
     body: { required: true, content: jsonContent(DeletePostImageSchema) },
@@ -402,7 +411,7 @@ const deletePostRoute = createRoute({
   operationId: "deletePost",
   tags: ["Posts"],
   summary: "Soft-delete a post",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   request: { params: z.object({ id: PostIdSchema }) },
   responses: {
     204: { description: "Post moved to the recycle bin." },
@@ -421,7 +430,7 @@ const restorePostRoute = createRoute({
   operationId: "restorePost",
   tags: ["Posts"],
   summary: "Restore a soft-deleted post",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   request: { params: z.object({ id: PostIdSchema }) },
   responses: {
     200: { description: "Post restored.", content: jsonContent(PostSchema) },
@@ -441,7 +450,7 @@ const listTrashRoute = createRoute({
   operationId: "listDeletedPosts",
   tags: ["Trash"],
   summary: "List soft-deleted posts",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   request: {
     query: z.object({
       limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -468,7 +477,7 @@ const permanentlyDeletePostRoute = createRoute({
   operationId: "permanentlyDeletePost",
   tags: ["Trash"],
   summary: "Permanently delete a post and its managed hosted files",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   request: { params: z.object({ id: PostIdSchema }) },
   responses: {
     204: { description: "Hosted files and post permanently deleted." },
@@ -490,23 +499,94 @@ const authStatusRoute = createRoute({
   path: "/api/v1/auth/me",
   operationId: "getAuthStatus",
   tags: ["Authentication"],
-  summary: "Get authenticated administrator status",
-  security: [{ ClerkBearer: [] }],
+  summary: "Get session and initialization status",
+  security: [{}, { AdminSession: [] }],
   responses: {
     200: {
       description: "Authentication status.",
       content: jsonContent(AuthStatusSchema),
     },
-    401: errorResponseDefinition("Authentication required."),
     500: errorResponseDefinition("Unexpected server error."),
-    503: errorResponseDefinition("Authentication is not configured."),
   },
+});
+
+const authErrors = {
+  401: errorResponseDefinition("Authentication required."),
+  403: errorResponseDefinition("Origin or setup key rejected."),
+  409: errorResponseDefinition("Credentials changed."),
+  413: errorResponseDefinition("Request too large."),
+  422: errorResponseDefinition("Invalid credentials format."),
+  429: errorResponseDefinition("Too many attempts."),
+  503: errorResponseDefinition("Authentication is not configured."),
+};
+const authRequest = <T extends z.ZodType>(schema: T) => ({
+  headers: z.object({ origin: z.string() }),
+  body: { required: true, content: jsonContent(schema) },
+});
+const sessionResponses = {
+  200: {
+    description: "Session created.",
+    content: jsonContent(AuthStatusSchema),
+    headers: { "Set-Cookie": { schema: { type: "string" as const } } },
+  },
+  ...authErrors,
+};
+const setupRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/setup",
+  operationId: "setupAdministrator",
+  tags: ["Authentication"],
+  summary: "Set the first administrator password",
+  request: authRequest(SetupSchema),
+  responses: sessionResponses,
+});
+const loginRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/login",
+  operationId: "login",
+  tags: ["Authentication"],
+  summary: "Sign in",
+  request: authRequest(LoginSchema),
+  responses: sessionResponses,
+});
+const logoutRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/logout",
+  operationId: "logout",
+  tags: ["Authentication"],
+  summary: "Sign out",
+  security: [{}, { AdminSession: [] }],
+  responses: { 204: { description: "Session ended." }, 403: authErrors[403] },
+});
+const logoutAllRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/logout-all",
+  operationId: "logoutAll",
+  tags: ["Authentication"],
+  summary: "Sign out everywhere",
+  security: [{ AdminSession: [] }],
+  responses: {
+    204: { description: "Sessions revoked." },
+    401: authErrors[401],
+    403: authErrors[403],
+  },
+});
+const passwordRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/password",
+  operationId: "changePassword",
+  tags: ["Authentication"],
+  summary: "Change password and revoke all sessions",
+  security: [{ AdminSession: [] }],
+  request: authRequest(ChangePasswordSchema),
+  responses: { 204: { description: "Sessions revoked." }, ...authErrors },
 });
 
 const MAX_RESTORE_BODY_SIZE = 16 * 1024 * 1024;
 
 function assertConfiguredOrigin(c: Context<AppEnv>): void {
-  if (c.req.header("Origin") === c.env.ALLOWED_ORIGIN) return;
+  if (c.env.ALLOWED_ORIGIN && c.req.header("Origin") === c.env.ALLOWED_ORIGIN)
+    return;
   throw new ApiError(
     403,
     "ORIGIN_REQUIRED",
@@ -536,7 +616,7 @@ const getSettingsRoute = createRoute({
   operationId: "getSettings",
   tags: ["Settings"],
   summary: "Get administrator settings",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   responses: {
     200: {
       description: "Current application settings.",
@@ -557,7 +637,7 @@ const updateSettingsRoute = createRoute({
   operationId: "updateSettings",
   tags: ["Settings"],
   summary: "Update administrator settings",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   request: {
     body: { required: true, content: jsonContent(UpdateSettingsSchema) },
   },
@@ -582,7 +662,7 @@ const createBackupRoute = createRoute({
   operationId: "createCompleteBackup",
   tags: ["Maintenance"],
   summary: "Export a structured backup of all posts and settings",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   responses: {
     200: {
       description: "Complete structured backup.",
@@ -603,7 +683,7 @@ const previewBackupRestoreRoute = createRoute({
   operationId: "previewBackupRestore",
   tags: ["Maintenance"],
   summary: "Validate a backup and preview post ID conflicts",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   request: {
     body: {
       required: true,
@@ -632,7 +712,7 @@ const restoreBackupRoute = createRoute({
   operationId: "restoreBackup",
   tags: ["Maintenance"],
   summary: "Restore posts and settings from a structured backup",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   request: {
     body: { required: true, content: jsonContent(RestoreBackupRequestSchema) },
   },
@@ -663,7 +743,7 @@ const clearPostsRoute = createRoute({
   operationId: "clearAllPosts",
   tags: ["Maintenance"],
   summary: "Permanently delete all posts and their managed hosted files",
-  security: [{ ClerkBearer: [] }],
+  security: [{ AdminSession: [] }],
   request: {
     body: { required: true, content: jsonContent(ClearPostsSchema) },
   },
@@ -706,7 +786,7 @@ export interface CreateAppOptions {
 }
 
 export function createApp(options: CreateAppOptions = {}) {
-  const tokenVerifier = options.tokenVerifier ?? verifyClerkSession;
+  const tokenVerifier = options.tokenVerifier ?? verifySession;
   const imageDeleter = options.imageDeleter ?? deleteImgBedImages;
   const app = new OpenAPIHono<AppEnv>({
     defaultHook: (result, c) => {
@@ -727,9 +807,18 @@ export function createApp(options: CreateAppOptions = {}) {
   app.use("*", securityHeaders);
   app.use("*", corsAndOriginGuard);
 
-  const authenticate = requireAuthentication(tokenVerifier);
   const requireAdmin = requireAdministrator(tokenVerifier);
-  app.use("/api/v1/auth/me", authenticate);
+  app.use("/api/v1/auth/password", requireAdmin);
+  app.use("/api/v1/auth/logout-all", requireAdmin);
+  app.use(
+    "/api/v1/auth/*",
+    bodyLimit({
+      maxSize: 4096,
+      onError: () => {
+        throw new ApiError(413, "PAYLOAD_TOO_LARGE", "请求过大。");
+      },
+    }),
+  );
   app.use(
     "/api/v1/posts",
     requireAdministratorForMethods(tokenVerifier, ["POST"]),
@@ -744,6 +833,11 @@ export function createApp(options: CreateAppOptions = {}) {
   app.use("/api/v1/statistics/*", requireAdmin);
   app.use("/api/v1/settings", requireAdmin);
   app.use("/api/v1/maintenance/*", requireAdmin);
+  app.use("*", async (c: Context<AppEnv>, next) => {
+    if (["POST", "PATCH", "DELETE", "PUT"].includes(c.req.method))
+      assertConfiguredOrigin(c);
+    await next();
+  });
   const restoreBodyLimit = bodyLimit({
     maxSize: MAX_RESTORE_BODY_SIZE,
     onError: (c) =>
@@ -903,15 +997,26 @@ export function createApp(options: CreateAppOptions = {}) {
     return c.body(null, 204);
   });
 
-  app.openapi(authStatusRoute, (c) => {
-    const adminUserId = administratorUserId(c.env);
-    return c.json(
-      {
-        authenticated: true as const,
-        isAdmin: c.get("authenticatedUserId") === adminUserId,
-      },
-      200,
-    );
+  app.openapi(authStatusRoute, async (c) =>
+    c.json(await sessionStatus(c), 200),
+  );
+  app.openapi(setupRoute, async (c) =>
+    c.json(await signIn(c, c.req.valid("json")), 200),
+  );
+  app.openapi(loginRoute, async (c) =>
+    c.json(await signIn(c, c.req.valid("json")), 200),
+  );
+  app.openapi(logoutRoute, async (c) => {
+    await signOut(c, false);
+    return c.body(null, 204);
+  });
+  app.openapi(logoutAllRoute, async (c) => {
+    await signOut(c, true);
+    return c.body(null, 204);
+  });
+  app.openapi(passwordRoute, async (c) => {
+    await changePassword(c, c.req.valid("json"));
+    return c.body(null, 204);
   });
 
   app.openapi(getPublicSettingsRoute, async (c) => {
@@ -948,7 +1053,6 @@ export function createApp(options: CreateAppOptions = {}) {
   });
 
   app.openapi(previewBackupRestoreRoute, async (c) => {
-    assertConfiguredOrigin(c);
     return c.json(
       await previewBackupRestore(c.env.DB, c.req.valid("json").backup),
       200,
@@ -956,7 +1060,6 @@ export function createApp(options: CreateAppOptions = {}) {
   });
 
   app.openapi(restoreBackupRoute, async (c) => {
-    assertConfiguredOrigin(c);
     const { backup, overwriteConflicts } = c.req.valid("json");
     return c.json(
       await restoreBackup(c.env.DB, backup, overwriteConflicts),
@@ -965,8 +1068,6 @@ export function createApp(options: CreateAppOptions = {}) {
   });
 
   app.openapi(clearPostsRoute, async (c) => {
-    assertConfiguredOrigin(c);
-
     c.req.valid("json");
     const files = await getAllPostFiles(c.env.DB);
     for (let index = 0; index < files.length; index += 500) {
@@ -976,11 +1077,12 @@ export function createApp(options: CreateAppOptions = {}) {
     return c.json({ deletedPosts, deletedFiles: files.length }, 200);
   });
 
-  app.openAPIRegistry.registerComponent("securitySchemes", "ClerkBearer", {
-    type: "http",
-    scheme: "bearer",
-    bearerFormat: "Clerk session JWT",
-    description: "Clerk session token returned by getToken().",
+  app.openAPIRegistry.registerComponent("securitySchemes", "AdminSession", {
+    type: "apiKey",
+    in: "cookie",
+    name: "__Host-moments",
+    description:
+      "HttpOnly session cookie. All writes require the configured Origin.",
   });
 
   app.doc31("/openapi.json", openApiConfig);

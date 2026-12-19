@@ -3,10 +3,9 @@ export type ImgBedBindings = Partial<
 >;
 
 export type AppEnv = {
-  Bindings: Env;
+  Bindings: Env & { AUTH_SECRET?: string };
   Variables: {
     requestId: string;
-    authenticatedUserId: string;
   };
 };
 
@@ -16,7 +15,7 @@ interface VerifiedSession {
 
 export type TokenVerifier = (
   token: string,
-  env: Env,
+  env: AppEnv["Bindings"],
 ) => Promise<VerifiedSession>;
 
 export type ImageDeleter = (

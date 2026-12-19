@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
-import { ClerkProvider } from "@clerk/nextjs";
-import { zhCN } from "@clerk/localizations";
 import "./globals.css";
 
 import { AdminAccessProvider } from "@/components/moments/auth-controls";
@@ -39,18 +37,16 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: systemThemeScript }} />
       </head>
       <body className="min-h-full bg-background text-base leading-6 text-foreground">
-        <ClerkProvider localization={zhCN}>
-          <AdminAccessProvider>
-            <SiteSettingsProvider>
-              <SystemThemeListener />
-              <TooltipProvider>
-                {children}
-                <MomentsToolbar />
-              </TooltipProvider>
-              <Toaster />
-            </SiteSettingsProvider>
-          </AdminAccessProvider>
-        </ClerkProvider>
+        <AdminAccessProvider>
+          <SiteSettingsProvider>
+            <SystemThemeListener />
+            <TooltipProvider>
+              {children}
+              <MomentsToolbar />
+            </TooltipProvider>
+            <Toaster />
+          </SiteSettingsProvider>
+        </AdminAccessProvider>
       </body>
     </html>
   );

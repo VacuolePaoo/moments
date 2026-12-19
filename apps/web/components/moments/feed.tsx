@@ -13,7 +13,6 @@ import { MomentItem } from "./moment-item";
 interface FeedProps {
   posts: MomentPost[];
   isAdmin: boolean;
-  getToken: () => Promise<string | null>;
   showEdited?: boolean;
   weekdayLanguage?: WeekdayLanguage;
   highlightDate?: string | null;
@@ -29,7 +28,6 @@ interface FeedProps {
 export function Feed({
   posts,
   isAdmin,
-  getToken,
   showEdited = false,
   weekdayLanguage = "zh",
   highlightDate,
@@ -84,7 +82,6 @@ export function Feed({
                   <MomentItem
                     post={post}
                     isAdmin={isAdmin}
-                    getToken={getToken}
                     showTime
                     showEdited={showEdited}
                     eagerImages={groupIndex === 0 && index === 0}

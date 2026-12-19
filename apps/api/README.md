@@ -8,11 +8,23 @@ Cloudflare Worker + D1 backend for the personal Moments site. The OpenAPI contra
 pnpm install
 cd apps/api
 Copy-Item .dev.vars.example .dev.vars
-pnpm db:migrate:local
 pnpm dev
 ```
 
-Public endpoints work without Clerk configuration while “内容公开”处于开启状态。关闭后，内容读取接口也要求 Clerk 管理员令牌。要测试鉴权接口，请将 `.dev.vars` 中的占位值替换为 Clerk JWT 公钥和管理员不可变用户 ID。
+Set `ALLOWED_ORIGIN` to the exact frontend origin and configure a unique random `AUTH_SECRET` in the Worker. See the root README for generation. Never send it as an API parameter. Public reads remain available while content is public.
+
+## Administrator sessions
+
+- `GET /api/v1/auth/me` returns `needsSetup`, `authenticated`, `isAdmin` and a public site-specific `kdfSalt`. An absent or invalid secret disables authentication. Use HTTPS or localhost.
+- The web client derives a 32-byte credential with PBKDF2-HMAC-SHA256 (600,000 iterations, UTF-8 password and salt, lowercase hex). During initial setup only, the browser also sends the SHA-256 proof specified in OpenAPI. Treat both values as sensitive and never log request bodies. The Worker stores only a randomly salted, keyed verifier in D1. The first valid setup wins atomically.
+- All writes require the configured Origin. `POST /api/v1/auth/setup` and `/api/v1/auth/login` issue an HttpOnly, Secure, SameSite=Lax, host-only session cookie. D1 stores only its HMAC. Session expiry is absolute (12 hours by default, 30 days with `remember`). Expired sessions are rejected immediately and pruned at sign-in.
+- POST `/api/v1/auth/logout`, `/api/v1/auth/logout-all` or `/api/v1/auth/password` to end a session, revoke all sessions or change the password and revoke all sessions. The latter two require an active session. Changing the password also requires the current credential.
+- The Worker rate limit binding allows 10 attempts per minute per connecting IP at each edge location. Proxied users may share an egress IP. A D1 counter also limits the single account to 20 attempts per minute across locations. Setup, login and password changes share the limit.
+
+## Administrator recovery
+
+Restore the original Worker secret if it was changed accidentally. If the password or secret is lost, use the Cloudflare dashboard as the deployment owner. Configure a fresh strong `AUTH_SECRET` first, then run `DELETE FROM administrator WHERE id = 1` in the correct D1 database. This explicitly resets administrator access and cascades to sessions. Reload the frontend and complete setup with the new secret. Posts and settings are unaffected. Do not use this reset for ordinary upgrades.
+
 
 ## API contract
 
@@ -54,12 +66,12 @@ During the short Worker-first upgrade window, before migration 0004 exists, stat
 
 Rebuild sources:
 
-- `POST /api/v1/statistics/rebuild` (administrator bearer token) recomputes everything from `posts` and returns fresh statistics. The settings page exposes this operation in “系统 / 数据库操作” and beside the enabled statistics switch.
+- `POST /api/v1/statistics/rebuild` (administrator session) recomputes everything from `posts` and returns fresh statistics. The settings page exposes this operation in “系统 / 数据库操作” and beside the enabled statistics switch.
 - `migrations/0004_derived_data_triggers.sql` backfills all aggregates and random slots before enabling the version marker.
 
 ## D1 usage and cache consistency
 
-D1 billing primarily counts rows read and written, not only Worker binding calls. The optimized queries therefore reduce both round trips and scanned rows. `db.batch()` is reserved for the administrator rebuild, where its statements must be transactional; D1 executes batch statements sequentially rather than in parallel.
+D1 billing primarily counts rows read and written, not only Worker binding calls. The optimized queries therefore reduce both round trips and scanned rows. `db.batch()` is used for session changes, backup restores and the administrator rebuild, where its statements must be transactional; D1 executes batch statements sequentially rather than in parallel.
 
 All API responses use `Cache-Control: no-store`. Cloudflare Cache API entries are data-center-local and cannot be invalidated globally with one delete, so caching mutable posts or statistics could return stale data. Correctness is provided by indexed D1 reads and transactionally maintained derived tables instead.
 
@@ -71,17 +83,13 @@ Public read endpoints (`/api/v1/posts`, `/api/v1/random`) are unauthenticated an
 - Requests: e.g. 60 per 1 minute, counting period 60 seconds.
 - Action: Managed Challenge (or Block).
 
-Rules live in the dashboard, not in `wrangler.jsonc`.
+These optional public-read rules are separate from the authentication limiter in `wrangler.jsonc`.
 
 ## Upgrading an existing deployment
 
-1. From the repository root run `pnpm deploy:api`. Keep the complete command intact: Wrangler deploys the compatibility-aware Worker, then applies every pending migration. Already applied migrations are skipped.
-2. Deploy the web app (Vercel). The frontend now calls `GET /api/v1/posts?date=...` instead of `/api/v1/dates/...`, so deploy the Worker first to avoid a window of 404s.
-3. Open the administrator settings page after deployment. Migration 0005 creates default settings with all existing features and public content enabled, so the upgrade preserves prior behavior.
+Configure the Worker secret `AUTH_SECRET` first. From the repository root run `pnpm deploy:api`. Wrangler deploys the Worker and applies pending migrations automatically, including 0009. Deploy the frontend next and set the administrator password in the browser. No account data needs importing.
 
-No new environment variable is required. The schema migration is required and is applied by `pnpm deploy:api`; no manual data conversion is needed. The D1 snapshot/backup policy for your deployment should still be followed before any production migration.
-
-Local development keeps its own D1 state under `.wrangler/state`. After pulling a release that adds migrations, re-run `pnpm db:migrate:local` in `apps/api` so the local database gets the new tables and triggers.
+Local development keeps its own D1 state under `.wrangler/state`. Starting the dev server applies pending migrations to the local D1 database automatically.
 
 ## Database
 
@@ -106,9 +114,6 @@ run again. In Cloudflare Workers Builds, set the deploy command to
 When deploying from a Git integration, the generated resource ID remains in
 Cloudflare and is not written back to the repository.
 
-For local development, create the local tables separately with
-`pnpm db:migrate:local`.
-
 Local Wrangler state is separate from the remote test database unless a command includes `--remote`.
 
 ## Production secrets
@@ -116,8 +121,7 @@ Local Wrangler state is separate from the remote test database unless a command 
 Set these interactively; do not place them in `wrangler.jsonc`:
 
 ```bash
-wrangler secret put CLERK_JWT_KEY
-wrangler secret put ADMIN_CLERK_USER_ID
+wrangler secret put AUTH_SECRET
 wrangler secret put CFBED_API_TOKEN
 ```
 

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Moments API（中文）",
-    "version": "2.1.0",
-    "description": "Moments 个人内容站点 API：读取权限可配置，管理操作由 Clerk 鉴权保护，功能设置与维护能力由 D1 提供。"
+    "version": "3.0.0",
+    "description": "Moments 个人内容站点 API：读取权限可配置，管理操作由会话鉴权保护，功能设置与维护能力由 D1 提供。"
   },
   "servers": [
     {
@@ -34,7 +34,7 @@
     },
     {
       "name": "身份认证",
-      "description": "Clerk 会话与管理员状态。"
+      "description": "会话与管理员状态。"
     },
     {
       "name": "设置",
@@ -47,11 +47,11 @@
   ],
   "components": {
     "securitySchemes": {
-      "ClerkBearer": {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "Clerk 会话 JWT",
-        "description": "Clerk getToken() 返回的会话令牌。请在请求头中填写 Authorization: Bearer <token>。"
+      "AdminSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-moments",
+        "description": "HttpOnly 会话 Cookie。所有写操作均需携带已配置的 Origin。"
       }
     },
     "schemas": {
@@ -623,20 +623,114 @@
         "properties": {
           "authenticated": {
             "type": "boolean",
-            "enum": [
-              true
+            "description": "会话是否有效。"
+          },
+          "needsSetup": {
+            "type": "boolean",
+            "description": "是否需要首次设置管理员密码。"
+          },
+          "kdfSalt": {
+            "type": [
+              "string",
+              "null"
             ],
-            "description": "令牌是否已通过认证；成功响应固定为 true。"
+            "description": "PBKDF2 的公开盐值，按 UTF-8 编码。未配置 AUTH_SECRET 时为 null。"
           },
           "isAdmin": {
             "type": "boolean",
-            "description": "当前 Clerk 用户是否为配置的管理员。"
+            "description": "是否拥有管理员权限。"
           }
         },
         "required": [
           "authenticated",
+          "needsSetup",
+          "kdfSalt",
           "isAdmin"
         ]
+      },
+      "Setup": {
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "format": "password",
+            "pattern": "^[a-f0-9]{64}$",
+            "writeOnly": true,
+            "description": "密码和 /auth/me 返回的 kdfSalt 均按 UTF-8 编码，使用 PBKDF2-HMAC-SHA256 迭代 600000 次，取 32 字节的小写十六进制值。须像密码一样保密。"
+          },
+          "remember": {
+            "type": "boolean",
+            "default": false,
+            "description": "勾选后在此设备保持登录 30 天。"
+          },
+          "setupProof": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "format": "password",
+            "pattern": "^[a-f0-9]{64}$",
+            "writeOnly": true,
+            "description": "将 moments:setup:v1: 和 AUTH_SECRET 依次拼接，取 UTF-8 的 SHA-256 小写十六进制摘要。"
+          }
+        },
+        "required": [
+          "credential",
+          "setupProof"
+        ],
+        "additionalProperties": false
+      },
+      "Login": {
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "format": "password",
+            "pattern": "^[a-f0-9]{64}$",
+            "writeOnly": true,
+            "description": "密码和 /auth/me 返回的 kdfSalt 均按 UTF-8 编码，使用 PBKDF2-HMAC-SHA256 迭代 600000 次，取 32 字节的小写十六进制值。须像密码一样保密。"
+          },
+          "remember": {
+            "type": "boolean",
+            "default": false,
+            "description": "勾选后在此设备保持登录 30 天。"
+          }
+        },
+        "required": [
+          "credential"
+        ],
+        "additionalProperties": false
+      },
+      "ChangePassword": {
+        "type": "object",
+        "properties": {
+          "currentCredential": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "format": "password",
+            "pattern": "^[a-f0-9]{64}$",
+            "writeOnly": true,
+            "description": "密码和 /auth/me 返回的 kdfSalt 均按 UTF-8 编码，使用 PBKDF2-HMAC-SHA256 迭代 600000 次，取 32 字节的小写十六进制值。须像密码一样保密。"
+          },
+          "credential": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "format": "password",
+            "pattern": "^[a-f0-9]{64}$",
+            "writeOnly": true,
+            "description": "密码和 /auth/me 返回的 kdfSalt 均按 UTF-8 编码，使用 PBKDF2-HMAC-SHA256 迭代 600000 次，取 32 字节的小写十六进制值。须像密码一样保密。"
+          }
+        },
+        "required": [
+          "currentCredential",
+          "credential"
+        ],
+        "additionalProperties": false
       },
       "AppSettings": {
         "type": "object",
@@ -1122,6 +1216,12 @@
     "/api/v1/posts": {
       "get": {
         "operationId": "listPosts",
+        "security": [
+          {},
+          {
+            "AdminSession": []
+          }
+        ],
         "tags": [
           "内容"
         ],
@@ -1254,7 +1354,7 @@
         "summary": "创建内容",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "requestBody": {
@@ -1340,7 +1440,7 @@
         "summary": "获取每日发布数量与管理员统计文案",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "responses": {
@@ -1406,7 +1506,7 @@
         "summary": "从 posts 表重新计算统计聚合数据",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "responses": {
@@ -1466,6 +1566,12 @@
     "/api/v1/random": {
       "get": {
         "operationId": "getRandomMomentDate",
+        "security": [
+          {},
+          {
+            "AdminSession": []
+          }
+        ],
         "tags": [
           "内容"
         ],
@@ -1527,6 +1633,12 @@
     "/rss.xml": {
       "get": {
         "operationId": "getRecentMomentsRss",
+        "security": [
+          {},
+          {
+            "AdminSession": []
+          }
+        ],
         "tags": [
           "内容"
         ],
@@ -1578,6 +1690,12 @@
     "/api/v1/posts/{id}": {
       "get": {
         "operationId": "getPostById",
+        "security": [
+          {},
+          {
+            "AdminSession": []
+          }
+        ],
         "tags": [
           "内容"
         ],
@@ -1667,7 +1785,7 @@
         "summary": "更新内容",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -1785,7 +1903,7 @@
         "summary": "将内容移入回收站",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -1878,7 +1996,7 @@
         "summary": "删除单张托管图片并从内容中移除其 URL",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -1998,7 +2116,7 @@
         "summary": "恢复回收站内容",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -2108,7 +2226,7 @@
         "summary": "分页获取回收站内容",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -2216,7 +2334,7 @@
         "summary": "永久删除内容及其托管文件",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -2326,15 +2444,74 @@
         "tags": [
           "身份认证"
         ],
-        "summary": "获取当前用户的管理员状态",
+        "summary": "获取当前登录状态与初始化状态",
         "security": [
+          {},
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "responses": {
           "200": {
             "description": "当前用户的身份认证与管理员状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatus"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器发生意外错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/setup": {
+      "post": {
+        "operationId": "setupAdministrator",
+        "tags": [
+          "身份认证"
+        ],
+        "summary": "首次设置管理员密码",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "origin",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Setup"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已创建会话。",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2353,8 +2530,344 @@
               }
             }
           },
-          "500": {
-            "description": "服务器发生意外错误。",
+          "403": {
+            "description": "请求来源或初始化密钥错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "密码已变更。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求过大。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "凭据格式错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "尝试次数过多。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "身份认证尚未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login",
+        "tags": [
+          "身份认证"
+        ],
+        "summary": "登录",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "origin",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已创建会话。",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "需要登录。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求来源或初始化密钥错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "密码已变更。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求过大。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "凭据格式错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "尝试次数过多。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "身份认证尚未配置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "tags": [
+          "身份认证"
+        ],
+        "summary": "退出登录",
+        "security": [
+          {},
+          {
+            "AdminSession": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已退出登录。"
+          },
+          "403": {
+            "description": "请求来源或初始化密钥错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout-all": {
+      "post": {
+        "operationId": "logoutAll",
+        "tags": [
+          "身份认证"
+        ],
+        "summary": "退出所有设备",
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "所有会话已撤销。"
+          },
+          "401": {
+            "description": "需要登录。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求来源或初始化密钥错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password": {
+      "post": {
+        "operationId": "changePassword",
+        "tags": [
+          "身份认证"
+        ],
+        "summary": "修改密码并退出所有设备",
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "origin",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePassword"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "所有会话已撤销。"
+          },
+          "401": {
+            "description": "需要登录。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求来源或初始化密钥错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "密码已变更。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求过大。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "凭据格式错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "尝试次数过多。",
             "content": {
               "application/json": {
                 "schema": {
@@ -2426,7 +2939,7 @@
         "summary": "获取管理员设置",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "responses": {
@@ -2490,7 +3003,7 @@
         "summary": "更新管理员设置",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "requestBody": {
@@ -2576,7 +3089,7 @@
         "summary": "结构化导出全部内容与设置",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "responses": {
@@ -2642,7 +3155,7 @@
         "summary": "校验备份并预检内容 ID 冲突",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "requestBody": {
@@ -2738,7 +3251,7 @@
         "summary": "从结构化备份恢复内容与设置",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "requestBody": {
@@ -2844,7 +3357,7 @@
         "summary": "永久删除全部内容及其托管文件",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "requestBody": {

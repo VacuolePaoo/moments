@@ -1,104 +1,236 @@
-import { verifyToken } from "@clerk/backend";
+import {
+  timingSafeEqual,
+  randomBytes,
+  createHash,
+  createHmac,
+} from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
-
+import { getCookie, setCookie } from "hono/cookie";
 import { ApiError } from "./lib/errors";
 import type { AppEnv, TokenVerifier } from "./types";
 
-export const verifyClerkSession: TokenVerifier = async (token, env) => {
-  if (
-    typeof env.CLERK_JWT_KEY !== "string" ||
-    env.CLERK_JWT_KEY.length === 0 ||
-    typeof env.ALLOWED_ORIGIN !== "string" ||
-    env.ALLOWED_ORIGIN.length === 0
-  ) {
+type RequestContext = Context<AppEnv>;
+type Credentials = { salt: string; password_hash: string };
+const cookieName = "__Host-moments";
+const hash = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
+const same = (a: string, b: string) =>
+  timingSafeEqual(Buffer.from(hash(a)), Buffer.from(hash(b)));
+
+function configuredKey(env: AppEnv["Bindings"]) {
+  const key = env.AUTH_SECRET;
+  return key && key.trim().length >= 32 && key.length <= 256 ? key : null;
+}
+
+function secret(c: RequestContext) {
+  const key = configuredKey(c.env);
+  if (!key) {
     throw new ApiError(
       503,
       "AUTH_NOT_CONFIGURED",
-      "Authentication is not configured.",
+      "请先在 Worker 中配置 AUTH_SECRET。",
     );
   }
+  return key;
+}
 
-  try {
-    const claims = await verifyToken(token, {
-      jwtKey: env.CLERK_JWT_KEY.replaceAll("\\n", "\n"),
-      authorizedParties: [env.ALLOWED_ORIGIN],
-    });
+// Client and Worker use separate domains for the public salt, bootstrap proof and verifier.
+function publicSalt(key: string) {
+  return createHmac("sha256", key).update("moments:pbkdf2:v1").digest("hex");
+}
+function passwordHash(credential: string, salt: string, pepper: string) {
+  return createHmac("sha256", pepper)
+    .update("moments:password:" + salt + ":" + credential)
+    .digest("hex");
+}
+function sessionHash(token: string, key: string) {
+  return createHmac("sha256", key)
+    .update("moments:session:" + token)
+    .digest("hex");
+}
 
-    if (typeof claims.sub !== "string" || claims.sub.length === 0) {
-      throw new Error("The verified Clerk token does not contain a subject.");
-    }
+async function credentials(c: RequestContext) {
+  return c.env.DB.prepare(
+    "SELECT salt, password_hash FROM administrator WHERE id=1",
+  ).first<Credentials>();
+}
 
-    return { userId: claims.sub };
-  } catch (error) {
-    if (error instanceof ApiError) {
-      throw error;
-    }
-    throw new ApiError(
-      401,
-      "INVALID_TOKEN",
-      "The Clerk session token is invalid or expired.",
-    );
-  }
+function invalidSession(): never {
+  throw new ApiError(401, "AUTHENTICATION_REQUIRED", "请重新登录。");
+}
+
+export const verifySession: TokenVerifier = async (token, env) => {
+  const key = configuredKey(env);
+  if (!key || !/^[a-f0-9]{64}$/u.test(token)) invalidSession();
+  const row = await env.DB.prepare(
+    "SELECT 1 FROM sessions WHERE token_hash=? AND expires_at>?",
+  )
+    .bind(sessionHash(token, key), Date.now())
+    .first();
+  if (!row) invalidSession();
+  return { userId: "admin" };
 };
 
-function extractBearerToken(header: string | undefined): string {
-  const match = /^Bearer\s+(.+)$/iu.exec(header ?? "");
-  if (match?.[1] === undefined || match[1].length === 0) {
-    throw new ApiError(
-      401,
-      "AUTHENTICATION_REQUIRED",
-      "A Clerk bearer token is required.",
-    );
+export async function sessionStatus(c: RequestContext) {
+  const key = configuredKey(c.env);
+  const kdfSalt = key ? publicSalt(key) : null;
+  const needsSetup = !(await c.env.DB.prepare(
+    "SELECT 1 FROM administrator WHERE id=1",
+  ).first());
+  const token = getCookie(c, cookieName);
+  if (token && !needsSetup) {
+    try {
+      await verifySession(token, c.env);
+      return { authenticated: true, isAdmin: true, needsSetup, kdfSalt };
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 401)) throw error;
+    }
   }
-  return match[1];
+  return { authenticated: false, isAdmin: false, needsSetup, kdfSalt };
 }
 
-export function administratorUserId(env: Env): string {
+function writeCookie(c: RequestContext, token: string, maxAge?: number) {
+  setCookie(c, cookieName, token, {
+    httpOnly: true,
+    secure: true,
+    sameSite: "Lax",
+    path: "/",
+    ...(maxAge === undefined ? {} : { maxAge }),
+  });
+}
+
+async function throttle(c: RequestContext) {
+  const key = c.req.header("CF-Connecting-IP") ?? "unknown";
+  const limited = () =>
+    new ApiError(429, "TOO_MANY_ATTEMPTS", "尝试次数过多，请稍后再试。");
+  if (!(await c.env.AUTH_LIMIT.limit({ key })).success) throw limited();
+  const now = Date.now();
+  const result = await c.env.DB.prepare(
+    `
+    INSERT INTO auth_attempts VALUES(1, ?, 1)
+    ON CONFLICT(id) DO UPDATE SET
+      attempts=CASE WHEN started_at<=?1-60000 THEN 1 ELSE attempts+1 END,
+      started_at=CASE WHEN started_at<=?1-60000 THEN ?1 ELSE started_at END
+    WHERE attempts<20 OR started_at<=?1-60000
+    RETURNING attempts`,
+  )
+    .bind(now)
+    .first();
+  if (!result) throw limited();
+}
+
+async function checkPassword(c: RequestContext, credential: string) {
+  const record = await credentials(c);
   if (
-    typeof env.ADMIN_CLERK_USER_ID !== "string" ||
-    env.ADMIN_CLERK_USER_ID.length === 0
+    !record ||
+    !same(
+      record.password_hash,
+      passwordHash(credential, record.salt, secret(c)),
+    )
   ) {
-    throw new ApiError(
-      503,
-      "AUTH_NOT_CONFIGURED",
-      "Administrator access is not configured.",
-    );
+    throw new ApiError(401, "WRONG_PASSWORD", "管理员密码不正确。");
   }
-  return env.ADMIN_CLERK_USER_ID;
+  return record.password_hash;
 }
 
-async function authenticateContext(
-  c: Context<AppEnv>,
-  verifier: TokenVerifier,
-): Promise<string> {
-  const token = extractBearerToken(c.req.header("Authorization"));
-  const { userId } = await verifier(token, c.env);
-  c.set("authenticatedUserId", userId);
-  return userId;
+export async function signIn(
+  c: RequestContext,
+  input: { credential: string; remember: boolean; setupProof?: string },
+) {
+  const pepper = secret(c);
+  await throttle(c);
+  const db = c.env.DB;
+  let verifier: string;
+  const statements: D1PreparedStatement[] = [];
+  if (input.setupProof !== undefined) {
+    if (await credentials(c))
+      throw new ApiError(409, "AUTH_CHANGED", "管理员密码已设置，请登录。");
+    if (!same(input.setupProof, hash("moments:setup:v1:" + pepper)))
+      throw new ApiError(403, "INVALID_SETUP_KEY", "初始化密钥不正确。");
+    const salt = randomBytes(16).toString("hex");
+    verifier = passwordHash(input.credential, salt, pepper);
+    statements.push(
+      db
+        .prepare("INSERT OR IGNORE INTO administrator VALUES(1,?,?)")
+        .bind(salt, verifier),
+    );
+  } else {
+    verifier = await checkPassword(c, input.credential);
+  }
+  const token = randomBytes(32).toString("hex");
+  const now = Date.now();
+  const ttl = input.remember ? 30 * 86400 : 12 * 3600;
+  // Bind issuance to the exact credential checked above, including concurrent setup/password changes.
+  const results = await db.batch([
+    ...statements,
+    db.prepare("DELETE FROM sessions WHERE expires_at<=?").bind(now),
+    db
+      .prepare(
+        "INSERT INTO sessions(token_hash,created_at,expires_at) SELECT ?,?,? FROM administrator WHERE id=1 AND password_hash=?",
+      )
+      .bind(sessionHash(token, pepper), now, now + ttl * 1000, verifier),
+  ]);
+  if (!results.at(-1)?.meta.changes)
+    throw new ApiError(
+      409,
+      "AUTH_CHANGED",
+      "管理员密码已设置或更新，请重新登录。",
+    );
+  writeCookie(c, token, input.remember ? ttl : undefined);
+  return {
+    authenticated: true,
+    isAdmin: true,
+    needsSetup: false,
+    kdfSalt: publicSalt(pepper),
+  };
+}
+
+export async function signOut(c: RequestContext, all: boolean) {
+  const token = getCookie(c, cookieName);
+  if (all) await c.env.DB.prepare("DELETE FROM sessions").run();
+  else if (token)
+    await c.env.DB.prepare("DELETE FROM sessions WHERE token_hash=?")
+      .bind(sessionHash(token, secret(c)))
+      .run();
+  writeCookie(c, "", 0);
+}
+
+export async function changePassword(
+  c: RequestContext,
+  input: { currentCredential: string; credential: string },
+) {
+  await throttle(c);
+  const previous = await checkPassword(c, input.currentCredential);
+  if (same(input.credential, input.currentCredential))
+    throw new ApiError(422, "WEAK_PASSWORD", "请使用不同的新密码。");
+  const salt = randomBytes(16).toString("hex");
+  const verifier = passwordHash(input.credential, salt, secret(c));
+  const db = c.env.DB;
+  const [updated] = await db.batch([
+    db
+      .prepare(
+        "UPDATE administrator SET salt=?,password_hash=? WHERE password_hash=?",
+      )
+      .bind(salt, verifier, previous),
+    db
+      .prepare(
+        "DELETE FROM sessions WHERE EXISTS(SELECT 1 FROM administrator WHERE password_hash=?)",
+      )
+      .bind(verifier),
+  ]);
+  if (!updated?.meta.changes) invalidSession();
+  writeCookie(c, "", 0);
 }
 
 export async function assertAdministrator(
-  c: Context<AppEnv>,
+  c: RequestContext,
   verifier: TokenVerifier,
 ): Promise<void> {
-  const adminUserId = administratorUserId(c.env);
-  const userId = await authenticateContext(c, verifier);
-  if (userId !== adminUserId) {
-    throw new ApiError(
-      403,
-      "ADMIN_REQUIRED",
-      "Administrator access is required.",
-    );
-  }
-}
-
-export function requireAuthentication(
-  verifier: TokenVerifier,
-): MiddlewareHandler<AppEnv> {
-  return async (c, next) => {
-    await authenticateContext(c, verifier);
-    await next();
-  };
+  const token = getCookie(c, cookieName);
+  if (!token) invalidSession();
+  const { userId } = await verifier(token, c.env);
+  if (userId !== "admin")
+    throw new ApiError(403, "ADMIN_REQUIRED", "只有管理员可以执行此操作。");
 }
 
 export function requireAdministrator(
@@ -114,14 +246,8 @@ export function requireAdministratorForMethods(
   verifier: TokenVerifier,
   methods: readonly string[],
 ): MiddlewareHandler<AppEnv> {
-  const methodSet = new Set(methods);
-  const requireAdmin = requireAdministrator(verifier);
   return async (c, next) => {
-    if (!methodSet.has(c.req.method)) {
-      await next();
-      return;
-    }
-
-    await requireAdmin(c, next);
+    if (methods.includes(c.req.method)) await assertAdministrator(c, verifier);
+    await next();
   };
 }

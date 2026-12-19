@@ -62,7 +62,6 @@ import { useSiteSettings } from "./site-settings";
 interface MomentItemProps {
   post: MomentPost;
   isAdmin: boolean;
-  getToken: () => Promise<string | null>;
   showTime?: boolean;
   showEdited?: boolean;
   eagerImages?: boolean;
@@ -231,7 +230,6 @@ export function MomentReadOnly({
 export function MomentItem({
   post,
   isAdmin,
-  getToken,
   showTime = false,
   showEdited = false,
   eagerImages = false,
@@ -350,11 +348,8 @@ export function MomentItem({
     if ((!content.trim() && images.length === 0) || isSaving) return;
     setIsSaving(true);
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
       const desiredImageUrls = await uploadEditableImages(
         images,
-        token,
         updateImage,
       );
       const desiredImages = new Set(desiredImageUrls);
@@ -369,11 +364,10 @@ export function MomentItem({
         post.id,
         content,
         additiveImageUrls,
-        token,
       );
       onUpdated(updated);
       for (const imageUrl of removedImageUrls) {
-        updated = await deletePostImage(post.id, imageUrl, token);
+        updated = await deletePostImage(post.id, imageUrl);
         onUpdated(updated);
       }
 

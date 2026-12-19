@@ -135,7 +135,6 @@ export function releaseEditableImage(image: EditableImage) {
 
 export async function uploadEditableImages(
   images: EditableImage[],
-  token: string,
   update: (id: string, values: Partial<EditableImage>) => void,
 ): Promise<string[]> {
   const urls = new Array<string>(images.length);
@@ -161,7 +160,7 @@ export async function uploadEditableImages(
 
       update(image.id, { state: "uploading" });
       try {
-        const url = await uploadImage(image.file, token);
+        const url = await uploadImage(image.file);
         urls[index] = url;
         update(image.id, { state: "done", url });
       } catch (error) {

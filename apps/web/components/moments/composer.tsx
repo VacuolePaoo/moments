@@ -34,7 +34,6 @@ import { useSiteSettings } from "./site-settings";
 import type { VoiceRecordingDraft } from "./voice-composer";
 
 interface ComposerProps {
-  getToken: () => Promise<string | null>;
   onCreated: (post: MomentPost) => void;
   initialContent?: string;
 }
@@ -56,7 +55,7 @@ function extensionForMimeType(mimeType: string): string {
 }
 
 export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(
-  function Composer({ getToken, onCreated, initialContent }, ref) {
+  function Composer({ onCreated, initialContent }, ref) {
     const { fileUploadConfigured, settings } = useSiteSettings();
     const [content, setContent] = useState("");
     const [images, setImages] = useState<EditableImage[]>([]);
@@ -132,14 +131,11 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(
       if ((!content.trim() && images.length === 0) || isSubmitting) return;
       setIsSubmitting(true);
       try {
-        const token = await getToken();
-        if (!token) throw new Error("登录状态已失效。");
         const imageUrls = await uploadEditableImages(
           images,
-          token,
           updateImage,
         );
-        const post = await createPost(content, imageUrls, token);
+        const post = await createPost(content, imageUrls);
         onCreated(post);
         clearPublishedImages();
         setContent("");
@@ -160,11 +156,8 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(
       if (!voiceDraft || isSubmitting) return;
       setIsSubmitting(true);
       try {
-        const token = await getToken();
-        if (!token) throw new Error("登录状态已失效。");
         const imageUrls = await uploadEditableImages(
           images,
-          token,
           updateImage,
         );
         const file = new File(
@@ -172,11 +165,10 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(
           `recording-${new Date().toISOString().replaceAll(":", "-")}.${extensionForMimeType(voiceDraft.mimeType)}`,
           { type: voiceDraft.mimeType },
         );
-        const hosted = await uploadRecording(file, token);
+        const hosted = await uploadRecording(file);
         const post = await createAudioPost(
           { ...hosted, durationMs: voiceDraft.durationMs },
           imageUrls,
-          token,
         );
         onCreated(post);
         clearPublishedImages();

@@ -44,7 +44,7 @@ const dateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
 });
 
 export function MomentsTrash() {
-  const { isAdmin, isCheckingAdmin, getToken } = useAdminAccess();
+  const { isAdmin, isCheckingAdmin } = useAdminAccess();
   const [posts, setPosts] = useState<DeletedMomentPost[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null | undefined>();
   const [isLoading, setIsLoading] = useState(true);
@@ -56,9 +56,7 @@ export function MomentsTrash() {
   const loadInitial = useCallback(async () => {
     setIsLoading(true);
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      const page = await retryRead(() => listDeletedPosts(token));
+      const page = await retryRead(() => listDeletedPosts());
       setPosts(page.items);
       setNextCursor(page.nextCursor);
       setError(null);
@@ -67,7 +65,7 @@ export function MomentsTrash() {
     } finally {
       setIsLoading(false);
     }
-  }, [getToken]);
+  }, []);
 
   useEffect(() => {
     if (isCheckingAdmin) return;
@@ -80,10 +78,8 @@ export function MomentsTrash() {
     if (!nextCursor || isLoadingMore) return;
     setIsLoadingMore(true);
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
       const page = await retryRead(() =>
-        listDeletedPosts(token, { cursor: nextCursor }),
+        listDeletedPosts({ cursor: nextCursor }),
       );
       setPosts((current) => [...current, ...page.items]);
       setNextCursor(page.nextCursor);
@@ -93,7 +89,7 @@ export function MomentsTrash() {
     } finally {
       setIsLoadingMore(false);
     }
-  }, [getToken, isLoadingMore, nextCursor]);
+  }, [isLoadingMore, nextCursor]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -111,9 +107,7 @@ export function MomentsTrash() {
   async function handleRestore(post: DeletedMomentPost) {
     setPendingId(post.id);
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      await restorePost(post.id, token);
+      await restorePost(post.id);
       setPosts((current) => current.filter((item) => item.id !== post.id));
       toast.add({ description: "已恢复。" });
     } catch {
@@ -126,9 +120,7 @@ export function MomentsTrash() {
   async function handlePermanentDelete(post: DeletedMomentPost) {
     setPendingId(post.id);
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      await permanentlyDeletePost(post.id, token);
+      await permanentlyDeletePost(post.id);
       setPosts((current) => current.filter((item) => item.id !== post.id));
       toast.add({ description: "已永久删除。" });
     } catch {

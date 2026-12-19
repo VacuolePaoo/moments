@@ -1,29 +1,23 @@
 # Moments
 
-基于 Next.js、Clerk、Cloudflare Workers、D1 和 CloudFlare ImgBed 文件托管的自部署个人说说项目。
+基于 Next.js、Cloudflare Workers、D1 和 CloudFlare ImgBed 文件托管的自部署个人说说项目。
 
-- `apps/web`：Next.js 前端、Clerk 登录和 ImgBed 文件上传代理
-- `apps/api`：Hono Worker、Clerk JWT 鉴权、D1 数据库和 OpenAPI
+- `apps/web`：Next.js 前端、同源会话代理和 ImgBed 文件上传代理
+- `apps/api`：Hono Worker、管理员会话校验、D1 数据库和 OpenAPI
 
 ## 准备工作
 
-部署前需要：
+准备一个可用的 [CloudFlare ImgBed](https://cfbed.sanyue.de/) 站点和 Cloudflare、Vercel、GitHub 账号，将本仓库 Fork 到自己的账号。
 
-1. 一个 [Clerk](https://dashboard.clerk.com/) 应用。
-2. 一个可用的 [CloudFlare ImgBed](https://cfbed.sanyue.de/) 站点。
-3. Cloudflare、Vercel 和 GitHub 账号。
-4. 将本仓库 Fork 到自己的 GitHub 账号。
+## 1. 准备站点密钥
 
-## 1. 准备 Clerk
+每个环境单独生成一次随机密钥，存入密码管理器。
 
-在 Clerk Dashboard 中取得：
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
 
-- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`：Publishable Key。
-- `CLERK_SECRET_KEY`：Secret Key。
-- `CLERK_JWT_KEY`：API Keys 页面中的 JWT Public Key，选择 PEM 格式。
-- `ADMIN_CLERK_USER_ID`：Users 页面中唯一管理员账号的 `user_...` ID，不是用户名或邮箱。
-
-部署前端后，将最终前端域名添加到 Clerk 应用的生产域名配置中。
+将输出配置为 Worker 的 **Secret** `AUTH_SECRET`。只在首次设置管理员密码时将同一密钥粘贴到自己部署的 HTTPS 站点。不要将它配置到 Vercel、提交到 Git 或用作管理员密码。请长期保留，直接更换会让现有密码和会话失效。
 
 ## 2. 准备 ImgBed 文件托管
 
@@ -45,15 +39,14 @@
 
 首次部署会自动创建名为 `moments-db` 的 D1 数据库，并将它绑定为 `DB`，然后执行 `apps/api/migrations` 中的全部迁移；不需要手动填写数据库 ID。后续部署只会执行尚未应用的迁移。
 
-从旧版本升级时也应使用完整的 `pnpm deploy:api`，不要只执行 `wrangler deploy`。当前版本会新增 D1 设置表，并把统计与随机抽样触发器拆分，使统计开关可以真正暂停聚合更新；无需新增环境变量，也无需手工转换数据。
+从旧版本升级时，先为 Worker 添加 `AUTH_SECRET`，再用 `pnpm deploy:api` 部署后端。脚本会自动执行包括 `0009_admin_sessions.sql` 在内的待处理迁移，无需手动迁移生产库。随后更新前端并完成密码初始化。既有内容及设置不变，旧登录会话失效。验证成功后可以移除两端旧的 Clerk 环境变量。
 
 首次部署完成后，在 Worker 的 **Settings → Variables and Secrets** 中添加：
 
 | 变量                    | 类型     | 示例或说明                                                            |
 | ----------------------- | -------- | --------------------------------------------------------------------- |
 | `ALLOWED_ORIGIN`      | Variable | 最终前端源地址，例如`https://moments.example.com`，不要带末尾 `/` |
-| `CLERK_JWT_KEY`       | Variable | Clerk PEM 公钥；可粘贴多行，也可将换行写成`\n`                      |
-| `ADMIN_CLERK_USER_ID` | Variable | 唯一管理员的 Clerk`user_...` ID                                     |
+| `AUTH_SECRET` | Secret | 上一步生成的随机密钥，使用 64 位十六进制字符串 |
 | `CFBED_BASE_URL`      | Variable | ImgBed 源地址，例如`https://file.example.com`                       |
 | `CFBED_API_TOKEN`     | Secret   | 拥有`delete` 权限的 ImgBed Token                                    |
 
@@ -97,20 +90,18 @@ pnpm deploy:api
 
 | 变量                                  | 类型         | 示例或说明                                |
 | ------------------------------------- | ------------ | ----------------------------------------- |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | 公开         | Clerk Publishable Key，通常以`pk_` 开头 |
-| `CLERK_SECRET_KEY`                  | Secret       | Clerk Secret Key，通常以`sk_` 开头      |
 | `NEXT_PUBLIC_API_BASE_URL`          | 公开         | Worker 公开源地址，不要带末尾`/`        |
 | `CFBED_BASE_URL`                    | 服务端       | ImgBed 源地址，不要带末尾`/`            |
 | `CFBED_API_TOKEN`                   | Secret       | 拥有`upload` 权限的 ImgBed Token        |
 | `CFBED_UPLOAD_FOLDER`               | 服务端、可选 | 推荐填写`moments`                       |
 
-只有以 `NEXT_PUBLIC_` 开头的变量会进入浏览器代码。不要给 Clerk Secret Key 或 ImgBed Token 添加该前缀。
+只有以 `NEXT_PUBLIC_` 开头的变量会进入浏览器代码。不要给 站点密钥或 ImgBed Token 添加该前缀。
 
 部署完成后，如果实际前端域名与 Worker 中的 `ALLOWED_ORIGIN` 不同，请更新 `ALLOWED_ORIGIN` 并重新部署 Worker。
 
 ## 5. 部署验收
 
-1. 打开前端并使用 `ADMIN_CLERK_USER_ID` 对应的账号登录。
+1. 打开前端。首次部署或从旧版升级时，首页会弹出「设置管理员密码」。输入初始化密钥，设置并确认 12 到 128 个字符的密码。以后点击工具栏的登录按钮，只需输入密码。
 2. 发布一条文字或图片说说。
 3. 删除说说并进入回收站。
 4. 测试恢复和永久删除。
@@ -120,23 +111,24 @@ pnpm deploy:api
 8. 打开设置页，确认系统状态、功能开关、内容公开、语音发布和每次加载数量均可保存并真实影响前后端。关闭语音发布后，发布框不再出现语音开关，已发布的语音仍可播放。
 9. 测试完整备份；清空数据会要求输入固定确认文字，并在托管文件全部删除成功后清空 D1。
 
+登录默认最多 12 小时，开启「在此设备保持登录 30 天」后可跨浏览器重启保持会话。工具栏的「登录管理」可退出当前设备、退出所有设备或修改密码。改密会撤销所有会话。内容备份与恢复不包含身份凭据。忘记密码时请查看 [后端恢复说明](apps/api/README.md#administrator-recovery)。
+
 ## 本地开发
 
 ```powershell
 pnpm install
 Copy-Item apps/web/.env.example apps/web/.env.local
 Copy-Item apps/api/.dev.vars.example apps/api/.dev.vars
-pnpm --filter @moments/api db:migrate:local
 ```
 
-分别启动：
+在 `apps/api/.dev.vars` 设置独立的 `AUTH_SECRET` 与 `ALLOWED_ORIGIN="http://localhost:3000"`，在 `apps/web/.env.local` 中填写 `NEXT_PUBLIC_API_BASE_URL=http://localhost:8787`。从 `http://localhost:3000` 访问。分别启动：
 
 ```powershell
 pnpm dev:api
 pnpm --dir apps/web dev
 ```
 
-本地前端默认为 `http://localhost:3000`，Worker 默认为 `http://localhost:8787`。本地 D1 数据与远程 D1 相互独立。
+本地前端默认为 `http://localhost:3000`，Worker 默认为 `http://localhost:8787`。启动 API 时自动应用本地待执行迁移。本地 D1 数据与远程 D1 相互独立。
 
 ## 常用命令
 

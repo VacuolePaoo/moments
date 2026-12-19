@@ -28,7 +28,7 @@ import { useSiteSettings } from "./site-settings";
 
 export function MomentPostDetail({ id }: { id: string }) {
   const router = useRouter();
-  const { isAdmin, isCheckingAdmin, getToken } = useAdminAccess();
+  const { isAdmin, isCheckingAdmin } = useAdminAccess();
   const { settings, isLoading: isSettingsLoading } = useSiteSettings();
   const [initialPost] = useState(() => readCachedPost(id));
   const [post, setPost] = useState<MomentPost | null>(initialPost);
@@ -40,9 +40,9 @@ export function MomentPostDetail({ id }: { id: string }) {
   const accessChecking = contentRequiresAdmin && isCheckingAdmin;
   const accessRestricted = contentRequiresAdmin && !isCheckingAdmin && !isAdmin;
 
-  const load = useCallback(async (token?: string) => {
+  const load = useCallback(async () => {
     try {
-      const value = await retryRead(() => getPost(id, undefined, token));
+      const value = await retryRead(() => getPost(id));
       setPost(value.post);
       updateCachedPost(value.post);
       setNotFound(false);
@@ -72,18 +72,11 @@ export function MomentPostDetail({ id }: { id: string }) {
       }, 0);
       return () => window.clearTimeout(timer);
     }
-    let cancelled = false;
-    void (async () => {
-      const token = contentRequiresAdmin ? await getToken() : undefined;
-      if (!cancelled) void load(token ?? undefined);
-    })();
-    return () => {
-      cancelled = true;
-    };
+    const timer = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(timer);
   }, [
     accessRestricted,
     contentRequiresAdmin,
-    getToken,
     isCheckingAdmin,
     isSettingsLoading,
     load,
@@ -100,9 +93,7 @@ export function MomentPostDetail({ id }: { id: string }) {
     setPost(null);
 
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      await deletePost(deleted.id, token);
+      await deletePost(deleted.id);
 
       const toastId = toast.add({
         title: "已删除",
@@ -112,9 +103,7 @@ export function MomentPostDetail({ id }: { id: string }) {
           onClick: () => {
             void (async () => {
               try {
-                const restoreToken = await getToken();
-                if (!restoreToken) throw new Error("登录状态已失效。");
-                const restored = await restorePost(deleted.id, restoreToken);
+                const restored = await restorePost(deleted.id);
                 updateCachedPost(restored);
                 toast.close(toastId);
                 setPost(restored);
@@ -159,12 +148,7 @@ export function MomentPostDetail({ id }: { id: string }) {
               size="sm"
               onClick={() => {
                 setIsLoading(true);
-                void (async () => {
-                  const token = contentRequiresAdmin
-                    ? await getToken()
-                    : undefined;
-                  await load(token ?? undefined);
-                })();
+                void load();
               }}
             >
               重试
@@ -200,7 +184,6 @@ export function MomentPostDetail({ id }: { id: string }) {
             <MomentItem
               post={post}
               isAdmin={isAdmin}
-              getToken={getToken}
               showTime
               showEdited
               eagerImages

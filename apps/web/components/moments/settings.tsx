@@ -108,7 +108,7 @@ interface RestoreCandidate {
 export function MomentsSettings() {
   const router = useRouter();
   const restoreInputRef = useRef<HTMLInputElement>(null);
-  const { isAdmin, isCheckingAdmin, getToken } = useAdminAccess();
+  const { isAdmin, isCheckingAdmin } = useAdminAccess();
   const { fileUploadConfigured, applySettings } = useSiteSettings();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [savedSettings, setSavedSettings] = useState<AppSettings | null>(null);
@@ -124,10 +124,8 @@ export function MomentsSettings() {
   const load = useCallback(async () => {
     setIsLoading(true);
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
       const [nextSettings, nextHealth] = await Promise.all([
-        retryRead(() => getSettings(token)),
+        retryRead(() => getSettings()),
         retryRead(() => getHealth()),
       ]);
       setSettings(nextSettings);
@@ -140,7 +138,7 @@ export function MomentsSettings() {
     } finally {
       setIsLoading(false);
     }
-  }, [applySettings, getToken]);
+  }, [applySettings]);
 
   useEffect(() => {
     if (isCheckingAdmin) return;
@@ -160,9 +158,7 @@ export function MomentsSettings() {
     if (pendingAction) return null;
     setPendingAction(action);
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      const updated = await updateSettings(update, token);
+      const updated = await updateSettings(update);
       setSettings(updated);
       setSavedSettings(updated);
       applySettings(updated);
@@ -180,9 +176,7 @@ export function MomentsSettings() {
     if (pendingAction) return;
     setPendingAction("backup");
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      const backup = await createCompleteBackup(token);
+      const backup = await createCompleteBackup();
       const url = URL.createObjectURL(
         new Blob([JSON.stringify(backup, null, 2)], {
           type: "application/json",
@@ -239,22 +233,20 @@ export function MomentsSettings() {
     setPendingAction("restore-preview");
     try {
       const backup = JSON.parse(await file.text()) as CompleteBackup;
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      const preview = await previewBackupRestore(backup, token);
+      const preview = await previewBackupRestore(backup);
       if (preview.conflictCount > 0) {
         setRestoreCandidate({ backup, preview });
         return;
       }
 
       try {
-        applyRestoreResult(await restoreCompleteBackup(backup, false, token));
+        applyRestoreResult(await restoreCompleteBackup(backup, false));
       } catch (restoreError) {
         if (
           restoreError instanceof MomentsApiError &&
           restoreError.code === "BACKUP_CONFLICT"
         ) {
-          const refreshedPreview = await previewBackupRestore(backup, token);
+          const refreshedPreview = await previewBackupRestore(backup);
           setRestoreCandidate({ backup, preview: refreshedPreview });
           return;
         }
@@ -274,12 +266,9 @@ export function MomentsSettings() {
     if (pendingAction || !restoreCandidate) return;
     setPendingAction("restore");
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
       const result = await restoreCompleteBackup(
         restoreCandidate.backup,
         true,
-        token,
       );
       applyRestoreResult(result);
       setRestoreCandidate(null);
@@ -297,9 +286,7 @@ export function MomentsSettings() {
     if (pendingAction || !settings?.features.statistics) return;
     setPendingAction("statistics-rebuild");
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      await rebuildStatistics(token);
+      await rebuildStatistics();
       toast.add({ type: "success", description: "统计数据已重新计算。" });
     } catch {
       toast.add({ type: "error", description: "统计刷新失败，请稍后重试。" });
@@ -312,9 +299,7 @@ export function MomentsSettings() {
     if (pendingAction || clearConfirmation !== CLEAR_CONFIRMATION) return;
     setPendingAction("clear");
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      const result = await clearAllPosts(clearConfirmation, token);
+      const result = await clearAllPosts(clearConfirmation);
       clearCachedHomeFeed();
       setClearDialogOpen(false);
       setClearConfirmation("");

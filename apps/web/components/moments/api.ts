@@ -131,7 +131,9 @@ export interface ClearPostsResult {
 export const MAX_IMAGES_PER_POST = 18;
 
 export interface AuthStatus {
-  authenticated: true;
+  authenticated: boolean;
+  needsSetup: boolean;
+  kdfSalt: string | null;
   isAdmin: boolean;
 }
 
@@ -159,7 +161,6 @@ export class MomentsApiError extends Error {
 
 interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
-  token?: string;
   body?: unknown;
   signal?: AbortSignal;
 }
@@ -169,16 +170,17 @@ async function request<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const headers = new Headers();
-  if (options.token) headers.set("Authorization", `Bearer ${options.token}`);
   if (options.body) headers.set("Content-Type", "application/json");
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(path, {
     method: options.method ?? "GET",
     headers,
     body: options.body ? JSON.stringify(options.body) : undefined,
     signal: options.signal,
   });
 
+  if (response.status === 401 && !path.startsWith("/api/v1/auth/"))
+    window.dispatchEvent(new Event("moments:expired"));
   if (!response.ok) {
     let body: ApiErrorBody = {};
     try {
@@ -233,7 +235,6 @@ export function listPosts(
     date?: string;
     signal?: AbortSignal;
   } = {},
-  token?: string,
 ): Promise<PostList> {
   const query = new URLSearchParams();
   if (options.limit !== undefined) query.set("limit", String(options.limit));
@@ -241,7 +242,6 @@ export function listPosts(
   if (options.anchorDate) query.set("anchorDate", options.anchorDate);
   if (options.date) query.set("date", options.date);
   return request<PostList>(`/api/v1/posts?${query.toString()}`, {
-    token,
     signal: options.signal,
   });
 }
@@ -260,89 +260,84 @@ function dateDetailFromPage(page: PostList): DateDetail {
 export async function getDateDetail(
   date: string,
   signal?: AbortSignal,
-  token?: string,
 ): Promise<DateDetail> {
-  const page = await listPosts({ date, signal }, token);
+  const page = await listPosts({ date, signal });
   return dateDetailFromPage(page);
 }
 
-export function getPost(
-  id: string,
-  signal?: AbortSignal,
-  token?: string,
-): Promise<PostDetail> {
+export function getPost(id: string, signal?: AbortSignal): Promise<PostDetail> {
   return request<PostDetail>(`/api/v1/posts/${encodeURIComponent(id)}`, {
     signal,
-    token,
   });
 }
 
 export function getMomentStatistics(
-  token: string,
   signal?: AbortSignal,
 ): Promise<MomentStatistics> {
-  return request<MomentStatistics>("/api/v1/statistics", { token, signal });
+  return request<MomentStatistics>("/api/v1/statistics", { signal });
 }
 
-export function rebuildStatistics(token: string): Promise<MomentStatistics> {
+export function rebuildStatistics(): Promise<MomentStatistics> {
   return request<MomentStatistics>("/api/v1/statistics/rebuild", {
     method: "POST",
-    token,
   });
 }
 
 export async function getRandomMomentDate(
   signal?: AbortSignal,
-  token?: string,
 ): Promise<DateDetail> {
-  const page = await request<PostList>("/api/v1/random", { signal, token });
+  const page = await request<PostList>("/api/v1/random", { signal });
   return dateDetailFromPage(page);
 }
 
-export function getAuthStatus(
-  token: string,
-  signal?: AbortSignal,
-): Promise<AuthStatus> {
-  return request<AuthStatus>("/api/v1/auth/me", { token, signal });
+export function getAuthStatus(signal?: AbortSignal): Promise<AuthStatus> {
+  return request<AuthStatus>("/api/v1/auth/me", { signal });
+}
+
+export function authenticate(
+  action: "login" | "setup",
+  body: { credential: string; remember: boolean; setupProof?: string },
+) {
+  return request<AuthStatus>("/api/v1/auth/" + action, {
+    method: "POST",
+    body,
+  });
+}
+export function endSession(
+  action: "logout" | "logout-all" | "password",
+  body?: { currentCredential: string; credential: string },
+) {
+  return request<void>("/api/v1/auth/" + action, { method: "POST", body });
 }
 
 export function getPublicSettings(signal?: AbortSignal): Promise<AppSettings> {
   return request<AppSettings>("/api/v1/settings/public", { signal });
 }
 
-export function getSettings(
-  token: string,
-  signal?: AbortSignal,
-): Promise<AppSettings> {
-  return request<AppSettings>("/api/v1/settings", { token, signal });
+export function getSettings(signal?: AbortSignal): Promise<AppSettings> {
+  return request<AppSettings>("/api/v1/settings", { signal });
 }
 
-export function updateSettings(
-  update: UpdateSettings,
-  token: string,
-): Promise<AppSettings> {
+export function updateSettings(update: UpdateSettings): Promise<AppSettings> {
   return request<AppSettings>("/api/v1/settings", {
     method: "PATCH",
-    token,
     body: update,
   });
 }
 
 export function getHealth(signal?: AbortSignal): Promise<HealthStatus> {
-  return request<HealthStatus>("/health", { signal });
+  return request<HealthStatus>("/api/v1/health", { signal });
 }
 
-export function createCompleteBackup(token: string): Promise<CompleteBackup> {
-  return request<CompleteBackup>("/api/v1/maintenance/backup", { token });
+export function createCompleteBackup(): Promise<CompleteBackup> {
+  return request<CompleteBackup>("/api/v1/maintenance/backup");
 }
 
 export function previewBackupRestore(
   backup: CompleteBackup,
-  token: string,
 ): Promise<RestoreBackupPreview> {
   return request<RestoreBackupPreview>("/api/v1/maintenance/restore/preview", {
     method: "POST",
-    token,
     body: { backup },
   });
 }
@@ -350,22 +345,16 @@ export function previewBackupRestore(
 export function restoreCompleteBackup(
   backup: CompleteBackup,
   overwriteConflicts: boolean,
-  token: string,
 ): Promise<RestoreBackupResult> {
   return request<RestoreBackupResult>("/api/v1/maintenance/restore", {
     method: "POST",
-    token,
     body: { backup, overwriteConflicts },
   });
 }
 
-export function clearAllPosts(
-  confirmation: string,
-  token: string,
-): Promise<ClearPostsResult> {
+export function clearAllPosts(confirmation: string): Promise<ClearPostsResult> {
   return request<ClearPostsResult>("/api/v1/maintenance/clear-posts", {
     method: "POST",
-    token,
     body: { confirmation },
   });
 }
@@ -377,11 +366,9 @@ export function apiDocumentationUrl(): string {
 export function createPost(
   content: string,
   images: string[],
-  token: string,
 ): Promise<MomentPost> {
   return request<MomentPost>("/api/v1/posts", {
     method: "POST",
-    token,
     body: { kind: "article", content, images },
   });
 }
@@ -389,11 +376,9 @@ export function createPost(
 export function createAudioPost(
   audio: AudioMetadata,
   images: string[],
-  token: string,
 ): Promise<MomentPost> {
   return request<MomentPost>("/api/v1/posts", {
     method: "POST",
-    token,
     body: { kind: "audio", audio, images },
   });
 }
@@ -402,11 +387,9 @@ export function updatePost(
   id: string,
   content: string,
   images: string[],
-  token: string,
 ): Promise<MomentPost> {
   return request<MomentPost>(`/api/v1/posts/${encodeURIComponent(id)}`, {
     method: "PATCH",
-    token,
     body: { content, images },
   });
 }
@@ -414,71 +397,61 @@ export function updatePost(
 export function deletePostImage(
   id: string,
   imageUrl: string,
-  token: string,
 ): Promise<MomentPost> {
   return request<MomentPost>(`/api/v1/posts/${encodeURIComponent(id)}/images`, {
     method: "DELETE",
-    token,
     body: { imageUrl },
   });
 }
 
-export function deletePost(id: string, token: string): Promise<void> {
+export function deletePost(id: string): Promise<void> {
   return request<void>(`/api/v1/posts/${encodeURIComponent(id)}`, {
     method: "DELETE",
-    token,
   });
 }
 
-export function restorePost(id: string, token: string): Promise<MomentPost> {
+export function restorePost(id: string): Promise<MomentPost> {
   return request<MomentPost>(
     `/api/v1/posts/${encodeURIComponent(id)}/restore`,
     {
       method: "POST",
-      token,
     },
   );
 }
 
 export function listDeletedPosts(
-  token: string,
   options: { limit?: number; cursor?: string; signal?: AbortSignal } = {},
 ): Promise<DeletedPostList> {
   const query = new URLSearchParams({ limit: String(options.limit ?? 20) });
   if (options.cursor) query.set("cursor", options.cursor);
   return request<DeletedPostList>(`/api/v1/trash?${query.toString()}`, {
-    token,
     signal: options.signal,
   });
 }
 
-export function permanentlyDeletePost(
-  id: string,
-  token: string,
-): Promise<void> {
+export function permanentlyDeletePost(id: string): Promise<void> {
   return request<void>(`/api/v1/trash/${encodeURIComponent(id)}`, {
     method: "DELETE",
-    token,
   });
 }
 
-export async function uploadImage(file: File, token: string): Promise<string> {
-  return (await uploadFile(file, "image", token)).url;
+export async function uploadImage(file: File): Promise<string> {
+  return (await uploadFile(file, "image")).url;
 }
 
 async function uploadFile(
   file: File,
   kind: "image" | "recording",
-  token: string,
 ): Promise<{ url: string; mimeType: string; sizeBytes: number }> {
   const form = new FormData();
   form.set("file", file, file.name);
   form.set("kind", kind);
   const response = await fetch("/api/uploads", {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
     body: form,
   });
+  if (response.status === 401)
+    window.dispatchEvent(new Event("moments:expired"));
   const body = (await response.json().catch(() => ({}))) as {
     url?: unknown;
     mimeType?: unknown;
@@ -506,7 +479,6 @@ async function uploadFile(
 
 export async function uploadRecording(
   file: File,
-  token: string,
 ): Promise<Pick<AudioMetadata, "url" | "mimeType" | "sizeBytes">> {
-  return uploadFile(file, "recording", token);
+  return uploadFile(file, "recording");
 }

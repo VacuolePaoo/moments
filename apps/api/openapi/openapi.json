@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Moments API",
-    "version": "2.1.0",
-    "description": "Configurable read and Clerk-protected administration API for a personal Moments site, with D1-backed feature settings and maintenance operations."
+    "version": "3.0.0",
+    "description": "Configurable read and session-protected administration API for a personal Moments site, with D1-backed feature settings and maintenance operations."
   },
   "servers": [
     {
@@ -29,7 +29,7 @@
     },
     {
       "name": "Authentication",
-      "description": "Clerk session and administrator status."
+      "description": "Session and administrator status."
     },
     {
       "name": "Settings",
@@ -42,11 +42,11 @@
   ],
   "components": {
     "securitySchemes": {
-      "ClerkBearer": {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "Clerk session JWT",
-        "description": "Clerk session token returned by getToken()."
+      "AdminSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-moments",
+        "description": "HttpOnly session cookie. All writes require the configured Origin."
       }
     },
     "schemas": {
@@ -578,10 +578,17 @@
         "type": "object",
         "properties": {
           "authenticated": {
-            "type": "boolean",
-            "enum": [
-              true
-            ]
+            "type": "boolean"
+          },
+          "needsSetup": {
+            "type": "boolean"
+          },
+          "kdfSalt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Public PBKDF2 salt (UTF-8), or null if AUTH_SECRET is missing."
           },
           "isAdmin": {
             "type": "boolean"
@@ -589,8 +596,92 @@
         },
         "required": [
           "authenticated",
+          "needsSetup",
+          "kdfSalt",
           "isAdmin"
         ]
+      },
+      "Setup": {
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "format": "password",
+            "pattern": "^[a-f0-9]{64}$",
+            "writeOnly": true,
+            "description": "PBKDF2-HMAC-SHA256 of the UTF-8 password with the UTF-8 kdfSalt from /auth/me, 600000 iterations, 32 bytes as lowercase hex. Treat as a password."
+          },
+          "remember": {
+            "type": "boolean",
+            "default": false
+          },
+          "setupProof": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "format": "password",
+            "pattern": "^[a-f0-9]{64}$",
+            "writeOnly": true,
+            "description": "Lowercase SHA-256 hex of UTF-8 moments:setup:v1: followed by AUTH_SECRET."
+          }
+        },
+        "required": [
+          "credential",
+          "setupProof"
+        ],
+        "additionalProperties": false
+      },
+      "Login": {
+        "type": "object",
+        "properties": {
+          "credential": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "format": "password",
+            "pattern": "^[a-f0-9]{64}$",
+            "writeOnly": true,
+            "description": "PBKDF2-HMAC-SHA256 of the UTF-8 password with the UTF-8 kdfSalt from /auth/me, 600000 iterations, 32 bytes as lowercase hex. Treat as a password."
+          },
+          "remember": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "credential"
+        ],
+        "additionalProperties": false
+      },
+      "ChangePassword": {
+        "type": "object",
+        "properties": {
+          "currentCredential": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "format": "password",
+            "pattern": "^[a-f0-9]{64}$",
+            "writeOnly": true,
+            "description": "PBKDF2-HMAC-SHA256 of the UTF-8 password with the UTF-8 kdfSalt from /auth/me, 600000 iterations, 32 bytes as lowercase hex. Treat as a password."
+          },
+          "credential": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "format": "password",
+            "pattern": "^[a-f0-9]{64}$",
+            "writeOnly": true,
+            "description": "PBKDF2-HMAC-SHA256 of the UTF-8 password with the UTF-8 kdfSalt from /auth/me, 600000 iterations, 32 bytes as lowercase hex. Treat as a password."
+          }
+        },
+        "required": [
+          "currentCredential",
+          "credential"
+        ],
+        "additionalProperties": false
       },
       "AppSettings": {
         "type": "object",
@@ -1035,6 +1126,12 @@
     "/api/v1/posts": {
       "get": {
         "operationId": "listPosts",
+        "security": [
+          {},
+          {
+            "AdminSession": []
+          }
+        ],
         "tags": [
           "Posts"
         ],
@@ -1167,7 +1264,7 @@
         "summary": "Create a post",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "requestBody": {
@@ -1253,7 +1350,7 @@
         "summary": "Get daily post counts and a rendered administrator narrative",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "responses": {
@@ -1319,7 +1416,7 @@
         "summary": "Recompute statistics aggregates from the posts table",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "responses": {
@@ -1379,6 +1476,12 @@
     "/api/v1/random": {
       "get": {
         "operationId": "getRandomMomentDate",
+        "security": [
+          {},
+          {
+            "AdminSession": []
+          }
+        ],
         "tags": [
           "Posts"
         ],
@@ -1440,6 +1543,12 @@
     "/rss.xml": {
       "get": {
         "operationId": "getRecentMomentsRss",
+        "security": [
+          {},
+          {
+            "AdminSession": []
+          }
+        ],
         "tags": [
           "Posts"
         ],
@@ -1491,6 +1600,12 @@
     "/api/v1/posts/{id}": {
       "get": {
         "operationId": "getPostById",
+        "security": [
+          {},
+          {
+            "AdminSession": []
+          }
+        ],
         "tags": [
           "Posts"
         ],
@@ -1580,7 +1695,7 @@
         "summary": "Update a post",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -1698,7 +1813,7 @@
         "summary": "Soft-delete a post",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -1791,7 +1906,7 @@
         "summary": "Delete one hosted image and detach it from a post",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -1911,7 +2026,7 @@
         "summary": "Restore a soft-deleted post",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -2021,7 +2136,7 @@
         "summary": "List soft-deleted posts",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -2129,7 +2244,7 @@
         "summary": "Permanently delete a post and its managed hosted files",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "parameters": [
@@ -2239,15 +2354,74 @@
         "tags": [
           "Authentication"
         ],
-        "summary": "Get authenticated administrator status",
+        "summary": "Get session and initialization status",
         "security": [
+          {},
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "responses": {
           "200": {
             "description": "Authentication status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatus"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/setup": {
+      "post": {
+        "operationId": "setupAdministrator",
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Set the first administrator password",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "origin",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Setup"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session created.",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -2266,8 +2440,344 @@
               }
             }
           },
-          "500": {
-            "description": "Unexpected server error.",
+          "403": {
+            "description": "Origin or setup key rejected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Credentials changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid credentials format.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication is not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login",
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Sign in",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "origin",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session created.",
+            "headers": {
+              "Set-Cookie": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or setup key rejected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Credentials changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid credentials format.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication is not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Sign out",
+        "security": [
+          {},
+          {
+            "AdminSession": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session ended."
+          },
+          "403": {
+            "description": "Origin or setup key rejected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout-all": {
+      "post": {
+        "operationId": "logoutAll",
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Sign out everywhere",
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sessions revoked."
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or setup key rejected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password": {
+      "post": {
+        "operationId": "changePassword",
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Change password and revoke all sessions",
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "origin",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePassword"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Sessions revoked."
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or setup key rejected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Credentials changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request too large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid credentials format.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2339,7 +2849,7 @@
         "summary": "Get administrator settings",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "responses": {
@@ -2403,7 +2913,7 @@
         "summary": "Update administrator settings",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "requestBody": {
@@ -2489,7 +2999,7 @@
         "summary": "Export a structured backup of all posts and settings",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "responses": {
@@ -2555,7 +3065,7 @@
         "summary": "Validate a backup and preview post ID conflicts",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "requestBody": {
@@ -2651,7 +3161,7 @@
         "summary": "Restore posts and settings from a structured backup",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "requestBody": {
@@ -2757,7 +3267,7 @@
         "summary": "Permanently delete all posts and their managed hosted files",
         "security": [
           {
-            "ClerkBearer": []
+            "AdminSession": []
           }
         ],
         "requestBody": {

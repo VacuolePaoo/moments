@@ -39,7 +39,7 @@ import { useSiteSettings } from "./site-settings";
 
 export function MomentDateDetail({ date }: { date: string }) {
   const router = useRouter();
-  const { isAdmin, isCheckingAdmin, getToken } = useAdminAccess();
+  const { isAdmin, isCheckingAdmin } = useAdminAccess();
   const { settings, isLoading: isSettingsLoading } = useSiteSettings();
   const [initialDetail] = useState(() => readCachedDateDetail(date));
   const [detail, setDetail] = useState<DateDetail | null>(initialDetail);
@@ -51,31 +51,26 @@ export function MomentDateDetail({ date }: { date: string }) {
   const accessChecking = contentRequiresAdmin && isCheckingAdmin;
   const accessRestricted = contentRequiresAdmin && !isCheckingAdmin && !isAdmin;
 
-  const load = useCallback(
-    async (token?: string) => {
-      try {
-        const value = await retryRead(() =>
-          getDateDetail(date, undefined, token),
-        );
-        setDetail(value);
-        replaceCachedDatePosts(date, value.items);
-        setNotFound(false);
+  const load = useCallback(async () => {
+    try {
+      const value = await retryRead(() => getDateDetail(date));
+      setDetail(value);
+      replaceCachedDatePosts(date, value.items);
+      setNotFound(false);
+      setError(null);
+    } catch (loadError) {
+      if (loadError instanceof MomentsApiError && loadError.status === 404) {
+        setDetail(null);
+        replaceCachedDatePosts(date, []);
+        setNotFound(true);
         setError(null);
-      } catch (loadError) {
-        if (loadError instanceof MomentsApiError && loadError.status === 404) {
-          setDetail(null);
-          replaceCachedDatePosts(date, []);
-          setNotFound(true);
-          setError(null);
-        } else if (!initialDetail) {
-          setError("内容加载失败，请稍后重试。");
-        }
-      } finally {
-        setIsLoading(false);
+      } else if (!initialDetail) {
+        setError("内容加载失败，请稍后重试。");
       }
-    },
-    [date, initialDetail],
-  );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [date, initialDetail]);
 
   useEffect(() => {
     if (isSettingsLoading || !settings) return;
@@ -88,18 +83,11 @@ export function MomentDateDetail({ date }: { date: string }) {
       }, 0);
       return () => window.clearTimeout(timer);
     }
-    let cancelled = false;
-    void (async () => {
-      const token = contentRequiresAdmin ? await getToken() : undefined;
-      if (!cancelled) void load(token ?? undefined);
-    })();
-    return () => {
-      cancelled = true;
-    };
+    const timer = window.setTimeout(() => void load(), 0);
+    return () => window.clearTimeout(timer);
   }, [
     accessRestricted,
     contentRequiresAdmin,
-    getToken,
     isCheckingAdmin,
     isSettingsLoading,
     load,
@@ -128,9 +116,7 @@ export function MomentDateDetail({ date }: { date: string }) {
     );
 
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      await deletePost(post.id, token);
+      await deletePost(post.id);
 
       const toastId = toast.add({
         title: "已删除",
@@ -140,9 +126,7 @@ export function MomentDateDetail({ date }: { date: string }) {
           onClick: () => {
             void (async () => {
               try {
-                const restoreToken = await getToken();
-                if (!restoreToken) throw new Error("登录状态已失效。");
-                const restored = await restorePost(post.id, restoreToken);
+                const restored = await restorePost(post.id);
                 updateCachedPost(restored);
                 toast.close(toastId);
                 if (wasLast) {
@@ -202,12 +186,7 @@ export function MomentDateDetail({ date }: { date: string }) {
               size="sm"
               onClick={() => {
                 setIsLoading(true);
-                void (async () => {
-                  const token = contentRequiresAdmin
-                    ? await getToken()
-                    : undefined;
-                  await load(token ?? undefined);
-                })();
+                void load();
               }}
             >
               重试
@@ -251,7 +230,6 @@ export function MomentDateDetail({ date }: { date: string }) {
                   <MomentItem
                     post={post}
                     isAdmin={isAdmin}
-                    getToken={getToken}
                     showTime
                     showEdited
                     eagerImages={index === 0}

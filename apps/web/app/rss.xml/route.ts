@@ -1,10 +1,11 @@
-import { workerApiBaseUrl } from "@/lib/worker-api";
+import { sessionHeaders, workerApiBaseUrl } from "@/lib/worker-api";
 
-export async function GET() {
+export async function GET(request: Request) {
   let response: Response;
   try {
     response = await fetch(`${workerApiBaseUrl()}/rss.xml`, {
-      headers: { Accept: "application/rss+xml" },
+      headers: sessionHeaders(request),
+      redirect: "error",
       cache: "no-store",
     });
   } catch {

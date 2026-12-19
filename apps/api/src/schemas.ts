@@ -408,7 +408,46 @@ export const HealthSchema = z
 
 export const AuthStatusSchema = z
   .object({
-    authenticated: z.literal(true),
+    authenticated: z.boolean(),
+    needsSetup: z.boolean(),
+    kdfSalt: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "Public PBKDF2 salt (UTF-8), or null if AUTH_SECRET is missing.",
+      }),
     isAdmin: z.boolean(),
   })
   .openapi("AuthStatus");
+
+const digest = z
+  .string()
+  .length(64)
+  .regex(/^[a-f0-9]{64}$/)
+  .openapi({ format: "password", writeOnly: true });
+const credential = digest.openapi({
+  description:
+    "PBKDF2-HMAC-SHA256 of the UTF-8 password with the UTF-8 kdfSalt from /auth/me, 600000 iterations, 32 bytes as lowercase hex. Treat as a password.",
+});
+export const LoginSchema = z
+  .strictObject({
+    credential,
+    remember: z.boolean().default(false),
+  })
+  .openapi("Login");
+export const SetupSchema = z
+  .strictObject({
+    ...LoginSchema.shape,
+    setupProof: digest.openapi({
+      description:
+        "Lowercase SHA-256 hex of UTF-8 moments:setup:v1: followed by AUTH_SECRET.",
+    }),
+  })
+  .openapi("Setup");
+export const ChangePasswordSchema = z
+  .strictObject({
+    currentCredential: credential,
+    credential,
+  })
+  .openapi("ChangePassword");

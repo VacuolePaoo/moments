@@ -74,7 +74,7 @@ function ToolbarButton({
 export function MomentsToolbar() {
   const router = useRouter();
   const pathname = usePathname();
-  const { isAdmin, isCheckingAdmin, getToken } = useAdminAccess();
+  const { isAdmin, isCheckingAdmin } = useAdminAccess();
   const { settings, isLoading: isSettingsLoading } = useSiteSettings();
   const [randomOpen, setRandomOpen] = useState(false);
   const [randomDetail, setRandomDetail] = useState<DateDetail | null>(null);
@@ -105,12 +105,8 @@ export function MomentsToolbar() {
     if (isRandomLoading) return;
     setIsRandomLoading(true);
     try {
-      const token = settings?.content.public ? undefined : await getToken();
-      if (settings?.content.public === false && !token) {
-        throw new Error("登录状态已失效。");
-      }
       const detail = await retryRead(() =>
-        getRandomMomentDate(undefined, token ?? undefined),
+        getRandomMomentDate(),
       );
       setRandomDetail(detail);
       if (openWhenReady) setRandomOpen(true);

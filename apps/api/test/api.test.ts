@@ -6,7 +6,7 @@ import { ApiError } from "../src/lib/errors";
 import type { TokenVerifier } from "../src/types";
 
 const adminVerifier: TokenVerifier = () =>
-  Promise.resolve({ userId: env.ADMIN_CLERK_USER_ID });
+  Promise.resolve({ userId: "admin" });
 const nonAdminVerifier: TokenVerifier = () =>
   Promise.resolve({ userId: "user_not_admin" });
 
@@ -40,7 +40,7 @@ function jsonRequest(method: string, body?: unknown, token = "test-token") {
   return {
     method,
     headers: {
-      Authorization: `Bearer ${token}`,
+      Cookie: `__Host-moments=${token}`,
       "Content-Type": "application/json",
       Origin: env.ALLOWED_ORIGIN,
     },
@@ -318,7 +318,7 @@ describe("Moments API", () => {
       {
         method: "POST",
         headers: {
-          Authorization: "Bearer test-token",
+          Cookie: "__Host-moments=test-token",
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ confirmation: "确认清空全部说说" }),
@@ -442,7 +442,7 @@ describe("Moments API", () => {
       {
         method: "POST",
         headers: {
-          Authorization: "Bearer test-token",
+          Cookie: "__Host-moments=test-token",
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ backup: conflictingBackup }),
@@ -576,7 +576,7 @@ describe("Moments API", () => {
     });
   });
 
-  it("requires Clerk authentication for writes", async () => {
+  it("requires session authentication for writes", async () => {
     const response = await createApp().request(
       "/api/v1/posts",
       {
@@ -1515,7 +1515,7 @@ describe("Moments API", () => {
     );
   });
 
-  it("protects post restoration with Clerk administrator authentication and CORS", async () => {
+  it("protects post restoration with session-based administrator authentication and CORS", async () => {
     const id = "55555555-5555-4555-8555-555555555555";
     const timestamp = "2026-08-07T00:00:00.000Z";
     await env.DB.prepare(
@@ -1720,7 +1720,7 @@ describe("Moments API", () => {
       {
         ...jsonRequest("POST", { content: "x" }),
         headers: {
-          Authorization: "Bearer test-token",
+          Cookie: "__Host-moments=test-token",
           "Content-Type": "application/json",
           Origin: "https://malicious.example",
         },

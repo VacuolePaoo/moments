@@ -1,8 +1,10 @@
 # Moments Web
 
 Next.js frontend for Moments. It renders the public feed and date pages, while
-Clerk administrators can publish articles or audio moments, edit articles,
+the administrator can publish articles or audio moments, edit articles,
 upload files and manage the recycle bin.
+
+Browser API requests use same-origin routes under `/api/v1`. The proxy forwards only the Moments session cookie and enforces the origin on writes. A new installation or upgrade prompts for the Worker setup secret and a new administrator password. Keep `AUTH_SECRET` exclusively in the Worker configuration. Open the site over HTTPS or localhost for Web Crypto and secure cookies.
 
 ## Local setup
 
@@ -11,7 +13,7 @@ Copy-Item .env.example .env.local
 pnpm dev
 ```
 
-Configure the Clerk keys and `NEXT_PUBLIC_API_BASE_URL`. Image and recording uploads are
+Configure `NEXT_PUBLIC_API_BASE_URL`. Image and recording uploads are
 proxied by `POST /api/uploads`; set these server-only variables in Vercel:
 
 ```text

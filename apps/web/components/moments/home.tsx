@@ -28,10 +28,10 @@ let pendingHomeRequest: {
   promise: ReturnType<typeof listPosts>;
 } | null = null;
 
-function loadLatestHomeFeed(limit: number, token?: string) {
-  const key = `${String(limit)}:${token ? "private" : "public"}`;
+function loadLatestHomeFeed(limit: number) {
+  const key = String(limit);
   if (!pendingHomeRequest || pendingHomeRequest.key !== key) {
-    const promise = retryRead(() => listPosts({ limit }, token)).finally(() => {
+    const promise = retryRead(() => listPosts({ limit })).finally(() => {
       if (pendingHomeRequest?.promise === promise) pendingHomeRequest = null;
     });
     pendingHomeRequest = { key, promise };
@@ -49,7 +49,7 @@ function readHashDate(): string | undefined {
 }
 
 export function MomentsHome() {
-  const { isAdmin, isCheckingAdmin, getToken } = useAdminAccess();
+  const { isAdmin, isCheckingAdmin } = useAdminAccess();
   const { settings, isLoading: isSettingsLoading } = useSiteSettings();
   const [posts, setPosts] = useState<MomentPost[]>(
     () => readCachedHomeFeed()?.posts ?? [],
@@ -80,17 +80,15 @@ export function MomentsHome() {
   const contentRequiresAdmin = settings?.content.public === false;
 
   const loadInitial = useCallback(
-    async (anchorDate?: string, token?: string) => {
+    async (anchorDate?: string) => {
       const revisionAtStart = contentRevision.current;
       const isBackgroundRefresh = !anchorDate && readCachedHomeFeed() !== null;
       try {
         let page = anchorDate
-          ? await retryRead(() =>
-              listPosts({ limit: pageSize, anchorDate }, token),
-            )
-          : await loadLatestHomeFeed(pageSize, token);
+          ? await retryRead(() => listPosts({ limit: pageSize, anchorDate }))
+          : await loadLatestHomeFeed(pageSize);
         if (anchorDate && page.items.length === 0) {
-          page = await loadLatestHomeFeed(pageSize, token);
+          page = await loadLatestHomeFeed(pageSize);
         }
 
         // A publish/edit/delete completed while the refresh was in flight. Its
@@ -139,25 +137,10 @@ export function MomentsHome() {
       return () => window.clearTimeout(timer);
     }
 
-    let cancelled = false;
-    const anchorDate = readHashDate();
-    void (async () => {
-      const token = contentRequiresAdmin ? await getToken() : undefined;
-      if (contentRequiresAdmin && !token) {
-        if (!cancelled) {
-          setIsInitialLoading(false);
-          setError("登录状态已失效。");
-        }
-        return;
-      }
-      if (!cancelled) await loadInitial(anchorDate, token ?? undefined);
-    })();
-    return () => {
-      cancelled = true;
-    };
+    const timer = window.setTimeout(() => void loadInitial(readHashDate()), 0);
+    return () => window.clearTimeout(timer);
   }, [
     contentRequiresAdmin,
-    getToken,
     isAdmin,
     isCheckingAdmin,
     isSettingsLoading,
@@ -201,12 +184,8 @@ export function MomentsHome() {
     if (!nextCursor || isLoadingMore) return;
     setIsLoadingMore(true);
     try {
-      const token = contentRequiresAdmin ? await getToken() : undefined;
-      if (contentRequiresAdmin && !token) {
-        throw new Error("登录状态已失效。");
-      }
       const page = await retryRead(() =>
-        listPosts({ limit: pageSize, cursor: nextCursor }, token ?? undefined),
+        listPosts({ limit: pageSize, cursor: nextCursor }),
       );
       setPosts((current) => mergePosts(current, page.items));
       setNextCursor(page.nextCursor);
@@ -216,7 +195,7 @@ export function MomentsHome() {
     } finally {
       setIsLoadingMore(false);
     }
-  }, [contentRequiresAdmin, getToken, isLoadingMore, nextCursor, pageSize]);
+  }, [isLoadingMore, nextCursor, pageSize]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -252,11 +231,9 @@ export function MomentsHome() {
     if (starterPublishing) return;
     setStarterPublishing(true);
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
       setStarterLeaving(true);
       const [post] = await Promise.all([
-        createPost(FIRST_MOMENT_CONTENT, [], token),
+        createPost(FIRST_MOMENT_CONTENT, []),
         finishStarterTransition(),
       ]);
       contentRevision.current += 1;
@@ -286,9 +263,7 @@ export function MomentsHome() {
     contentRevision.current += 1;
     setPosts((current) => current.filter((item) => item.id !== post.id));
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      await deletePost(post.id, token);
+      await deletePost(post.id);
 
       const toastId = toast.add({
         title: "已删除",
@@ -298,9 +273,7 @@ export function MomentsHome() {
           onClick: () => {
             void (async () => {
               try {
-                const restoreToken = await getToken();
-                if (!restoreToken) throw new Error("登录状态已失效。");
-                const restored = await restorePost(post.id, restoreToken);
+                const restored = await restorePost(post.id);
                 contentRevision.current += 1;
                 setPosts((current) => mergePosts(current, [restored]));
                 toast.close(toastId);
@@ -426,7 +399,6 @@ export function MomentsHome() {
                 <div className="mb-12">
                   <Composer
                     ref={composerRef}
-                    getToken={getToken}
                     initialContent={composerInitialContent}
                     onCreated={handleCreated}
                   />
@@ -448,7 +420,6 @@ export function MomentsHome() {
               <Feed
                 posts={visiblePosts}
                 isAdmin={isAdmin}
-                getToken={getToken}
                 weekdayLanguage={settings?.format.weekdayLanguage}
                 highlightDate={highlightDate}
                 isInitialLoading={

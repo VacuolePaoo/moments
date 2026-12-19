@@ -5,6 +5,9 @@
   "compatibility_date": "2026-08-07",
   "compatibility_flags": ["nodejs_compat"],
   "keep_vars": true,
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "1009", "simple": { "limit": 10, "period": 60 } }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

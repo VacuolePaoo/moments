@@ -18,3 +18,18 @@ export function workerApiBaseUrl(): string {
   }
   return configured;
 }
+
+export function sessionHeaders(request: Request) {
+  const headers = new Headers();
+  const session = request.headers
+    .get("cookie")
+    ?.split(";")
+    .map((item) => item.trim())
+    .find((item) => /^__Host-moments=[a-f0-9]{64}$/u.test(item));
+  if (session) headers.set("cookie", session);
+  return headers;
+}
+
+export function sameOrigin(request: Request) {
+  return request.headers.get("origin") === new URL(request.url).origin;
+}

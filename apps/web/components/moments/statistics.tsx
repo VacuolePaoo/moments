@@ -76,7 +76,7 @@ function activityForYear(
 
 export function MomentsStatistics() {
   const router = useRouter();
-  const { isAdmin, isCheckingAdmin, getToken } = useAdminAccess();
+  const { isAdmin, isCheckingAdmin } = useAdminAccess();
   const { settings, isLoading: isSettingsLoading } = useSiteSettings();
   const [statistics, setStatistics] = useState<MomentStatistics | null>(null);
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
@@ -85,9 +85,7 @@ export function MomentsStatistics() {
 
   const load = useCallback(async () => {
     try {
-      const token = await getToken();
-      if (!token) throw new Error("登录状态已失效。");
-      const value = await retryRead(() => getMomentStatistics(token));
+      const value = await retryRead(() => getMomentStatistics());
       setStatistics(value);
       setError(null);
     } catch (loadError) {
@@ -100,7 +98,7 @@ export function MomentsStatistics() {
     } finally {
       setIsLoading(false);
     }
-  }, [getToken]);
+  }, []);
 
   useEffect(() => {
     if (isCheckingAdmin || isSettingsLoading || !settings) return;

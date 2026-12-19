@@ -3,8 +3,8 @@ type JsonValue = string | number | boolean | null | JsonObject | JsonValue[];
 
 const translations: Readonly<Record<string, string>> = {
   "Moments API": "Moments API（中文）",
-  "Configurable read and Clerk-protected administration API for a personal Moments site, with D1-backed feature settings and maintenance operations.":
-    "Moments 个人内容站点 API：读取权限可配置，管理操作由 Clerk 鉴权保护，功能设置与维护能力由 D1 提供。",
+  "Configurable read and session-protected administration API for a personal Moments site, with D1-backed feature settings and maintenance operations.":
+    "Moments 个人内容站点 API：读取权限可配置，管理操作由会话鉴权保护，功能设置与维护能力由 D1 提供。",
   System: "系统",
   Posts: "内容",
   Statistics: "统计",
@@ -18,14 +18,30 @@ const translations: Readonly<Record<string, string>> = {
   "Aggregated posting statistics and administrator maintenance.":
     "发布统计聚合数据与管理员维护操作。",
   "Administrator recycle bin management.": "管理员回收站管理。",
-  "Clerk session and administrator status.": "Clerk 会话与管理员状态。",
+  "Session and administrator status.": "会话与管理员状态。",
   "Public runtime settings and administrator updates.":
     "公开运行设置与管理员设置更新。",
   "Administrator backup and destructive data maintenance.":
     "管理员备份与破坏性数据维护操作。",
-  "Clerk session JWT": "Clerk 会话 JWT",
-  "Clerk session token returned by getToken().":
-    "Clerk getToken() 返回的会话令牌。请在请求头中填写 Authorization: Bearer <token>。",
+  "HttpOnly session cookie. All writes require the configured Origin.":
+    "HttpOnly 会话 Cookie。所有写操作均需携带已配置的 Origin。",
+  "Set the first administrator password": "首次设置管理员密码",
+  "Public PBKDF2 salt (UTF-8), or null if AUTH_SECRET is missing.":
+    "PBKDF2 的公开盐值，按 UTF-8 编码。未配置 AUTH_SECRET 时为 null。",
+  "PBKDF2-HMAC-SHA256 of the UTF-8 password with the UTF-8 kdfSalt from /auth/me, 600000 iterations, 32 bytes as lowercase hex. Treat as a password.":
+    "密码和 /auth/me 返回的 kdfSalt 均按 UTF-8 编码，使用 PBKDF2-HMAC-SHA256 迭代 600000 次，取 32 字节的小写十六进制值。须像密码一样保密。",
+  "Sign in": "登录",
+  "Sign out": "退出登录",
+  "Sign out everywhere": "退出所有设备",
+  "Change password and revoke all sessions": "修改密码并退出所有设备",
+  "Session created.": "已创建会话。",
+  "Session ended.": "已退出登录。",
+  "Sessions revoked.": "所有会话已撤销。",
+  "Origin or setup key rejected.": "请求来源或初始化密钥错误。",
+  "Credentials changed.": "密码已变更。",
+  "Request too large.": "请求过大。",
+  "Invalid credentials format.": "凭据格式错误。",
+  "Too many attempts.": "尝试次数过多。",
   "Stable post ID.": "稳定的内容 UUID。",
   "Ordered image URLs attached to this post.": "内容所附的有序图片 URL 列表。",
   "Calendar date in the fixed Asia/Shanghai time zone.":
@@ -61,7 +77,7 @@ const translations: Readonly<Record<string, string>> = {
     "删除单张托管图片并从内容中移除其 URL",
   "Get an RSS 2.0 feed for the most recent 20 Shanghai calendar days":
     "获取最近 20 个亚洲/上海自然日的 RSS 2.0 订阅源",
-  "Get authenticated administrator status": "获取当前用户的管理员状态",
+  "Get session and initialization status": "获取当前登录状态与初始化状态",
   "Get public site, feature and content settings":
     "获取公开的站点、功能和内容设置",
   "Get administrator settings": "获取管理员设置",
@@ -230,9 +246,16 @@ const schemaPropertyDescriptions: Readonly<
     edited: "内容是否在创建后编辑过。",
     deletedAt: "移入回收站的时间，ISO 8601 格式。",
   },
+  Setup: {
+    setupProof:
+      "将 moments:setup:v1: 和 AUTH_SECRET 依次拼接，取 UTF-8 的 SHA-256 小写十六进制摘要。",
+    remember: "勾选后在此设备保持登录 30 天。",
+  },
+  Login: { remember: "勾选后在此设备保持登录 30 天。" },
   AuthStatus: {
-    authenticated: "令牌是否已通过认证；成功响应固定为 true。",
-    isAdmin: "当前 Clerk 用户是否为配置的管理员。",
+    authenticated: "会话是否有效。",
+    needsSetup: "是否需要首次设置管理员密码。",
+    isAdmin: "是否拥有管理员权限。",
   },
   SiteSettings: {
     showName: "首页是否显示站点名称。",
@@ -360,7 +383,7 @@ export function localizeOpenApiDocument(document: unknown): JsonObject {
     { name: "日期", description: "按亚洲/上海日期读取内容并导航。" },
     { name: "统计", description: "每日发布统计与管理员统计文案。" },
     { name: "回收站", description: "管理员查看、恢复和永久删除内容。" },
-    { name: "身份认证", description: "Clerk 会话与管理员状态。" },
+    { name: "身份认证", description: "会话与管理员状态。" },
     { name: "设置", description: "公开运行设置与管理员设置更新。" },
     { name: "数据维护", description: "管理员备份与破坏性数据维护操作。" },
   ];
