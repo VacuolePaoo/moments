@@ -22,7 +22,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
@@ -139,12 +138,10 @@ export function useAdminAccess() {
 function SecretField({
   name,
   label,
-  placeholder,
   autoComplete,
 }: {
   name: string;
   label: string;
-  placeholder: string;
   autoComplete: string;
 }) {
   const [visible, setVisible] = useState(false);
@@ -159,7 +156,6 @@ function SecretField({
           type={visible ? "text" : "password"}
           required
           autoComplete={autoComplete}
-          placeholder={placeholder}
           minLength={name === "setupKey" ? 32 : 8}
           maxLength={name === "setupKey" ? 256 : 128}
         />
@@ -220,12 +216,7 @@ const titles = {
   account: "登录管理",
   password: "修改密码",
 };
-const descriptions = {
-  setup: "首次使用，请输入部署时配置的 AUTH_SECRET，验证站点所有权。",
-  login: "输入密码，继续发布和管理你的说说。",
-  account: "当前设备已登录，可管理本站的内容与设置。",
-  password: "修改后所有设备都会退出，请使用新密码重新登录。",
-};
+
 export function AuthControls({ compact = false }: { compact?: boolean }) {
   const { needsSetup, isAdmin, available, kdfSalt } = useAdminAccess();
   const [open, setOpen] = useState(needsSetup);
@@ -366,22 +357,14 @@ export function AuthControls({ compact = false }: { compact?: boolean }) {
         }}
       >
         <DialogContent className="max-h-[calc(100dvh-2rem)] gap-6 overflow-y-auto rounded-2xl p-6 shadow-xl sm:max-w-[25rem]">
-          <div className="grid gap-2">
-            <div className="mb-2 flex size-11 items-center justify-center rounded-xl border bg-muted/60">
-              <Icon className="size-5" aria-hidden />
-            </div>
-            <DialogTitle className="text-xl font-semibold tracking-tight">
-              {titles[mode]}
-            </DialogTitle>
-            <DialogDescription className="leading-relaxed">
-              {descriptions[mode]}
-            </DialogDescription>
-          </div>
+          <DialogTitle className="flex items-center gap-3 text-lg font-semibold tracking-tight">
+            <Icon className="size-5" aria-hidden />
+            {titles[mode]}
+          </DialogTitle>
           {!kdfSalt ? (
             <div className="grid gap-4">
               <p className="rounded-lg bg-muted p-3 leading-relaxed">
-                请先在 Cloudflare Worker 的机密变量中添加 AUTH_SECRET，使用至少
-                32 个字符的随机密钥。保存后刷新此页。
+                请在 Worker 中配置 AUTH_SECRET 后刷新。
               </p>
               <Button onClick={() => window.location.reload()}>刷新页面</Button>
             </div>
@@ -422,8 +405,7 @@ export function AuthControls({ compact = false }: { compact?: boolean }) {
               {needsSetup && (
                 <SecretField
                   name="setupKey"
-                  label="初始化密钥"
-                  placeholder="粘贴 Worker 中的密钥"
+                  label="AUTH_SECRET"
                   autoComplete="off"
                 />
               )}
@@ -431,35 +413,25 @@ export function AuthControls({ compact = false }: { compact?: boolean }) {
                 <SecretField
                   name="currentPassword"
                   label="当前密码"
-                  placeholder="输入当前密码"
                   autoComplete="current-password"
                 />
               )}
               <SecretField
                 name="password"
                 label={creating ? "新密码" : "管理员密码"}
-                placeholder={
-                  creating ? "请输入 8 到 128 个字符" : "输入管理员密码"
-                }
                 autoComplete={creating ? "new-password" : "current-password"}
               />
               {creating && (
                 <SecretField
                   name="confirm"
                   label="确认密码"
-                  placeholder="再次输入新密码"
                   autoComplete="new-password"
                 />
-              )}
-              {!isAdmin && (
-                <p className="text-sm text-muted-foreground">
-                  浏览器会自动保持登录，你可以随时退出。
-                </p>
               )}
               <Button type="submit" className="h-10 w-full" disabled={busy}>
                 {busy ? <Spinner /> : null}
                 {changing
-                  ? "保存并退出"
+                  ? "保存并退出所有设备"
                   : needsSetup
                     ? "完成设置并登录"
                     : "登录"}
